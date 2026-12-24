@@ -1,0 +1,52 @@
+# Rust build and test output
+target/
+debug/
+*.rs.bk
+*.pdb
+mutants.out*/
+rustc-ice-*.txt
+*.profraw
+*.profdata
+
+# Editors and local settings
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local.ini
+*.local.toml
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.sock
+/logs/
+/tmp/
+
+# Local node data
+/node.id
+/stable.nodes
+/hacash_mainnet_data*/
+/hacash_data/
+/hacash_scan_data/
+/block/
+/state_v[0-9]*/
+/receipt_v[0-9]*/
+*.redb
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Local documentation
+*.md

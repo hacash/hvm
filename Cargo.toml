@@ -1,0 +1,33 @@
+[package]
+name = "hvm"
+version.workspace = true
+edition.workspace = true
+
+[workspace]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = []
+# Execution surface of the fleshed VM (contract runtime, interpreter).
+# Forwards to base so the dispatcher code hvm consumes is compiled in;
+# the SDK wire-only graph resolves with this OFF.
+execute = ["base/execute"]
+
+[dependencies]
+sha2 = "0.10"
+sha3 = "0.10"
+ripemd = "0.1"
+blake2 = "0.10.6"
+tiny-keccak = { version = "2.0.2", features = ["keccak"] }
+p256 = { version = "0.13.2", features = ["ecdsa"] }
+sys = { path = "../protocol/sys" }
+field = { path = "../protocol/field" }
+vmwire = { path = "../protocol/vmwire" }
+base = { path = "../protocol/base" }
+
+[dev-dependencies]
+base = { path = "../protocol/base", features = ["test-context"] }
