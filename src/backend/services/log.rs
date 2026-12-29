@@ -1,4 +1,4 @@
-//! Encode log topics and data. Enforce the transaction byte budget before committing.
+//! Meter and validate every log, including when neither sink collects it.
 
 use super::check_write;
 use crate::frame::Frame;
@@ -6,7 +6,7 @@ use crate::gas::{GasExtra, StepGas};
 use crate::machine::VmEntry;
 use field::Encode;
 use vmwire::receipt::{VmLog, LOG, LOG_TOPIC};
-use vmwire::rt::{itr_err_code, itr_err_fmt, Bytecode, ItrErr, ItrErrCode, SpaceCap, Value};
+use vmwire::rt::{itr_err_code, itr_err_fmt, Bytecode, ItrErr, ItrErrCode, SpaceCap};
 
 pub(super) fn execute(
     inst: Bytecode,
@@ -25,9 +25,9 @@ pub(super) fn execute(
                 return itr_err_fmt!(ItrErrCode::StackError, "pop empty stack");
             }
             let len = frame.work.operands().len();
-            let items: Vec<Value> = frame.work.take_tail(len - n);
+            let items = frame.work.drain_tail(len - n);
             let mut log_bytes = 0usize;
-            for v in &items {
+            for v in items.as_slice() {
                 log_bytes = log_bytes.saturating_add(v.val_size());
             }
             if cap.log_size == 0 {
@@ -49,7 +49,7 @@ pub(super) fn execute(
             step_gas.storage(gst.log_bytes(log_bytes));
             let address = &frame.bindings.context_addr;
             if host.debug_logs() {
-                if let Some(entry) = crate::tools::debug_text_entry(address, &items) {
+                if let Some(entry) = crate::tools::debug_text_entry(address, items.as_slice()) {
                     if let Some(callbacks) = host.sandbox_host() {
                         callbacks.emit_log(&entry.topic, &entry.data);
                     } else {
@@ -58,11 +58,11 @@ pub(super) fn execute(
                     return Ok(());
                 }
             }
-            let encoded = VmLog::new(*address, items)?.encode();
+            let log = VmLog::from_operands(*address, items)?;
             if let Some(callbacks) = host.sandbox_host() {
-                callbacks.emit_log(LOG_TOPIC, &encoded);
+                callbacks.emit_log(LOG_TOPIC, &log.encode());
             } else {
-                host.ledger().emit_typed_log(LOG, LOG_TOPIC, &encoded);
+                host.ledger().emit_typed_log(LOG, LOG_TOPIC, &log);
             }
         }
         _ => return itr_err_code!(ItrErrCode::InstInvalid),

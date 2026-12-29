@@ -4,7 +4,7 @@ use crate::contract_vm::ContractStorageOperation;
 use crate::hosts::verify_action;
 use crate::machine::{EntryRequest, Machine};
 use crate::state::VMState;
-use base::corestate::hac_sub;
+use base::corestate::hac_protocol_burn;
 use base::ledger::Ledger;
 use base::tx_view::ExecMode;
 use sys::{errf, Error, Ret};
@@ -64,7 +64,7 @@ impl Machine {
             // strict deducts after the fee check; fast-sync replay still
             // deducts the paid protocol cost so the burn total below
             // balances with the on-chain deduction (dev parity).
-            hac_sub(ctx.layer(), &maddr, &req.protocol_cost)?;
+            hac_protocol_burn(ctx.layer(), &maddr, &req.protocol_cost)?;
         }
         self.book_deploy_totals(ctx, &req.protocol_cost, charge_bytes)?;
         if req.protocol_cost.is_positive() && ctx.receipt_features().any(base::receipt::BURN) {

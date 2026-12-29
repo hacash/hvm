@@ -68,7 +68,15 @@ impl VmLog {
         Ok(log)
     }
 
-    pub fn new(addr: Address, mut items: Vec<Value>) -> VmrtRes<Self> {
+    pub fn new(addr: Address, items: Vec<Value>) -> VmrtRes<Self> {
+        Self::from_operands(addr, items.into_iter())
+    }
+
+    /// Move a LOG instruction's operands directly from the stack, topics first.
+    pub fn from_operands(
+        addr: Address,
+        mut items: impl ExactSizeIterator<Item = Value> + DoubleEndedIterator,
+    ) -> VmrtRes<Self> {
         if !(2..=5).contains(&items.len()) {
             return Err(ItrErr::new(
                 LogError,
@@ -79,17 +87,20 @@ impl VmLog {
                 },
             ));
         }
-        for value in &items {
-            check_scalar(value)?;
+        let data = items.next_back().expect("length checked");
+        let mut topics = [const { Value::Nil }; 4];
+        for (slot, value) in topics.iter_mut().zip(items) {
+            check_scalar(&value)?;
+            *slot = value;
         }
-        let data = items.pop().expect("length checked");
-        let mut topics = items.into_iter();
+        check_scalar(&data)?;
+        let [topic0, topic1, topic2, topic3] = topics;
         Ok(Self {
             addr,
-            topic0: topics.next().unwrap_or_default(),
-            topic1: topics.next().unwrap_or_default(),
-            topic2: topics.next().unwrap_or_default(),
-            topic3: topics.next().unwrap_or_default(),
+            topic0,
+            topic1,
+            topic2,
+            topic3,
             data,
         })
     }

@@ -48,7 +48,7 @@ impl Work {
     pub fn heap_mut(&mut self) -> &mut [u8] {
         &mut self.heap
     }
-    pub fn take_tail(&mut self, at: usize) -> Vec<Value> {
-        self.ops.split_off(at)
+    pub fn drain_tail(&mut self, at: usize) -> std::vec::Drain<'_, Value> {
+        self.ops.drain(at..)
     }
 }

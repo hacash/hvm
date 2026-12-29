@@ -5,7 +5,7 @@ use crate::contract_vm::ContractStorageOperation;
 use crate::hosts::verify_action;
 use crate::machine::{EntryRequest, Machine};
 use crate::state::{VMState, VMStateRead};
-use base::corestate::hac_sub;
+use base::corestate::hac_protocol_burn;
 use base::ledger::Ledger;
 use sys::{errf, Error, Ret};
 use vmwire::contract::ContractUpdate;
@@ -64,7 +64,7 @@ impl Machine {
         )?;
         if !req.protocol_cost.is_zero() {
             let maddr = ctx.env().tx.main;
-            hac_sub(ctx.layer(), &maddr, &req.protocol_cost)?;
+            hac_protocol_burn(ctx.layer(), &maddr, &req.protocol_cost)?;
         }
         self.book_update_totals(ctx, &req.protocol_cost, edit_bytes)?;
         if req.protocol_cost.is_positive() && ctx.receipt_features().any(base::receipt::BURN) {
