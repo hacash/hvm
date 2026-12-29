@@ -20,5 +20,5 @@ sha3 = "0.10"
 ripemd = "0.1"
 blake2 = { version = "0.10.6", optional = true }
 tiny-keccak = { version = "2.0.2", features = ["keccak"], optional = true }
-sys = { path = "../../protocol/sys", default-features = false }
+sys = { package = "hacash-sys", path = "../../base/sys" }
 field = { path = "../../protocol/field", default-features = false }

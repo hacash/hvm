@@ -834,11 +834,11 @@ dependencies = [
  "blake2",
  "chain-policy",
  "field",
+ "hacash-sys",
  "hvm-address",
  "ripemd",
  "sha2 0.10.9",
  "sha3",
- "sys",
  "tiny-keccak",
 ]
 

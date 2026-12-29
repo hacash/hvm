@@ -1,8 +1,8 @@
 # HVM contract execution
 
-[Mainnet](../fullnodenext/mainnet/src/execution/transaction_rules.rs) binds a shared [HvmConfig](src/machine/config.rs) and creates one [HvmTx](src/machine/transaction.rs) per transaction. A contract action or an account callback that needs HVM initializes the [Machine](src/machine/instance.rs). Ordinary transfers and AST scopes leave it cold.
+[Mainnet](../fullnode/mainnet/src/execution/transaction_rules.rs) binds a shared [HvmConfig](src/machine/config.rs) and creates one [HvmTx](src/machine/transaction.rs) per transaction. A contract action or an account callback that needs HVM initializes the [Machine](src/machine/instance.rs). Ordinary transfers and AST scopes leave it cold.
 
-[Wire formats](wire/src/lib.rs) are available without execution. The `actions` feature adds [contract and host action declarations](wire/src/action_sets.rs). Mainnet and the development chain select [`bind: hvm::bind_actions`](src/action/bindings.rs) when composing their action sets. A chain can supply its own `exec` and `extended` mappings. The `program` feature adds the Host ABI, bytecode, IR and static verification. [HVM API](../fullnodenext/hvm-api/src/lib.rs) exposes contract queries and simulations through the chain adapter.
+[Wire formats](wire/src/lib.rs) are available without execution. The `actions` feature adds [contract and host action declarations](wire/src/action_sets.rs). Mainnet and the development chain select [`bind: hvm::bind_actions`](src/action/bindings.rs) when composing their action sets. A chain can supply its own `exec` and `extended` mappings. The `program` feature adds the Host ABI, bytecode, IR and static verification. [HVM API](../fullnode/hvm-api/src/lib.rs) exposes contract queries and simulations through the chain adapter.
 
 ## Address roles
 
@@ -30,7 +30,7 @@ Start with [main_call_leg_zero_return_faces](../fullnodetest/hvm-tests/src/machi
 
 ## Program execution
 
-Run [verify-hvm-backend.sh](../tools/verify-hvm-backend.sh) to test removal of the built-in interpreter in a temporary copy.
+Run [verify-hvm-backend.sh](../fullnodetest/scripts/verify-hvm-backend.sh) to test removal of the built-in interpreter in a temporary copy.
 
 [HvmConfig::bind](src/machine/config.rs) selects an [Executor](exec/src/run.rs) once. Mainnet enables `hvm/builtin` and binds [Builtin](exec/src/builtin/mod.rs). An alternative chain can enable only `hvm/execute` and supply its own executor. The [test backend](../fullnodetest/hvm-tests/test-backend/src/lib.rs) supports a limited set of fixtures and is for tests only.
 

@@ -16,7 +16,7 @@ pub fn from_itr(code: u16, origin: u8, msg: impl Into<String>) -> Error {
     } else {
         ErrorKind::Fault
     };
-    sys::error::from_parts(kind, code, origin, msg)
+    sys::diagnostic::from_parts(kind, code, origin, msg)
 }
 
 pub fn to_itr_code(error: &Error) -> ItrErrCode {

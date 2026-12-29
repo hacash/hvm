@@ -7,7 +7,8 @@
 
 use std::collections::BTreeMap;
 
-use sys::{codes, errc, Ret};
+use sys::diagnostic::{codes, errc};
+use sys::Ret;
 
 use crate::rt::ValueTy;
 
