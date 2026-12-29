@@ -1,0 +1,12 @@
+[package]
+name = "hvm-exec"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+builtin = []
+
+[dependencies]
+chain-policy = { path = "../../protocol/policy" }
+vmwire = { path = "../wire", default-features = false, features = ["program"] }

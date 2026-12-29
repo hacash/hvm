@@ -50,3 +50,5 @@ Thumbs.db
 
 # Local documentation
 *.md
+!/README.md
+!/doc/hvm-source-map.md

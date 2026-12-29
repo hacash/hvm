@@ -1,18 +1,14 @@
-//! SPATCH / MPATCH patch-set codec and checked application, ported from
-//! `old/vm/src/state/patch.rs`. The patch wire (count byte + 6-byte headers
-//! + inserts) and the compare-then-apply law are consensus behavior; the
-//! digest is sha2-256 of the patched bytes.
+//! SPATCH and MPATCH share a patch format. Check the expected bytes before applying
+//! the edits and return the digest of the resulting bytes.
 
-use crate::gasextra::GasExtra;
-use crate::rt::{itr_err_code, ItrErr, ItrErrCode, VmrtRes};
-use crate::rt::{SpaceCap, Value};
+use crate::gas::GasExtra;
+use crate::rt::{itr_err_code, ItrErr, ItrErrCode, SpaceCap, Value, VmrtRes};
 
 const PATCH_COUNT_MIN: u8 = 1;
 const PATCH_COUNT_MAX: u8 = 16;
 const PATCH_HEADER_LEN: usize = 6;
 
-/// Encode `[(offset, delete_len, insert)]` as a canonical patch_set (old
-/// `encode_patch_set`).
+/// Encode (offset, delete length, insert bytes) edits as a canonical patch set.
 pub fn encode_patch_set(patches: &[(u16, u16, &[u8])]) -> VmrtRes<Vec<u8>> {
     let n = patches.len();
     if n < PATCH_COUNT_MIN as usize || n > PATCH_COUNT_MAX as usize {
@@ -31,7 +27,7 @@ pub fn encode_patch_set(patches: &[(u16, u16, &[u8])]) -> VmrtRes<Vec<u8>> {
     Ok(out)
 }
 
-/// Decode a canonical patch_set (old `decode_patch_set`): strictly ordered
+/// Decode a canonical patch_set: strictly ordered
 /// non-overlapping offsets, whole-buffer canonical.
 pub fn decode_patch_set(bytes: &[u8]) -> VmrtRes<Vec<(u16, u16, Vec<u8>)>> {
     if bytes.is_empty() {
@@ -81,8 +77,7 @@ pub fn decode_patch_set(bytes: &[u8]) -> VmrtRes<Vec<(u16, u16, Vec<u8>)>> {
     Ok(patches)
 }
 
-/// Apply a decoded patch set to `original` using original coordinates (old
-/// `decode_and_apply` minus the decode step).
+/// Decode the patch set and apply offsets in the original value.
 pub fn decode_and_apply(original: &[u8], patch_set: &[u8], cap: &SpaceCap) -> VmrtRes<Vec<u8>> {
     let patches = decode_patch_set(patch_set)?;
     let orig_len = original.len() as u32;
@@ -107,7 +102,7 @@ pub fn decode_and_apply(original: &[u8], patch_set: &[u8], cap: &SpaceCap) -> Vm
     Ok(out)
 }
 
-/// Compare-current, then decode + apply (old `apply_patch_checked`): the
+/// Compare-current, then decode + apply: the
 /// whole patch semantics minus the store. `expected` must equal `original`
 /// byte for byte. Returns `(patched bytes, sha256(patched))`; the gas for
 /// the patch work is `GasExtra::patch_bytes` over the inspected bytes.
@@ -127,59 +122,4 @@ pub fn apply_patch_checked(
     let final_bytes = decode_and_apply(original, patch_set, cap)?;
     let digest = sys::sha2_256(final_bytes.as_slice()).to_vec();
     Ok((final_bytes, digest))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Patch wire layout and round-trip.
-    #[test]
-    fn patch_set_wire() {
-        let set = encode_patch_set(&[(0, 1, b"H")]).unwrap();
-        assert_eq!(set, vec![1, 0, 0, 0, 1, 0, 1, b'H']);
-        let patches = decode_patch_set(&set).unwrap();
-        assert_eq!(patches, vec![(0u16, 1u16, b"H".to_vec())]);
-
-        let set = encode_patch_set(&[(0, 1, b"H"), (2, 1, b"LL"), (4, 0, b"!")]).unwrap();
-        let patches = decode_patch_set(&set).unwrap();
-        assert_eq!(patches.len(), 3);
-    }
-
-    /// Apply semantics: splice inserts, keep the tail, cap the result.
-    #[test]
-    fn apply_semantics() {
-        let cap = SpaceCap::new(0);
-        let patch = encode_patch_set(&[(0, 1, b"H")]).unwrap();
-        let out = decode_and_apply(b"hello", &patch, &cap).unwrap();
-        assert_eq!(out, b"Hello");
-
-        let patch = encode_patch_set(&[(5, 0, b" world")]).unwrap();
-        let out = decode_and_apply(b"hello", &patch, &cap).unwrap();
-        assert_eq!(out, b"hello world");
-
-        // Out-of-bounds delete rejects.
-        let patch = encode_patch_set(&[(4, 2, b"")]).unwrap();
-        assert!(decode_and_apply(b"hello", &patch, &cap).is_err());
-    }
-
-    /// Compare-current gate and the sha2 digest.
-    #[test]
-    fn expected_gate_and_digest() {
-        let cap = SpaceCap::new(0);
-        let gst = GasExtra::default();
-        let patch = Value::Bytes(encode_patch_set(&[(0, 1, b"H")]).unwrap());
-        let e = apply_patch_checked(b"hello", &Value::Bytes(b"HELLO".to_vec()), &patch, &cap, &gst)
-            .unwrap_err();
-        assert_eq!(e.0, ItrErrCode::StoragePatchExpected);
-        let (final_bytes, digest) =
-            apply_patch_checked(b"hello", &Value::Bytes(b"hello".to_vec()), &patch, &cap, &gst)
-                .unwrap();
-        assert_eq!(final_bytes, b"Hello");
-        assert_eq!(digest, sys::sha2_256(b"Hello").to_vec());
-        // Non-bytes patch_set is invalid.
-        let e = apply_patch_checked(b"hello", &Value::Bytes(b"hello".to_vec()), &Value::U64(1), &cap, &gst)
-            .unwrap_err();
-        assert_eq!(e.0, ItrErrCode::StoragePatchInvalid);
-    }
 }

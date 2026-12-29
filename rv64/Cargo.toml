@@ -1,0 +1,14 @@
+[package]
+name = "rv64"
+version.workspace = true
+edition = "2024"
+description = "HVM verified RV64 execution and x86-64 lockstep backend"
+
+[features]
+close-rv64-aot = []
+
+[dependencies]
+vmwire = { path = "../wire", features = ["program", "hash-kernels"] }
+
+[target.'cfg(all(target_arch = "x86_64", unix))'.dependencies]
+libc = "0.2"

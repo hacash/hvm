@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "action-derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12,9 +21,9 @@ checksum = "76a2e8124351fda1ef8aaaa3bbd7ebbcb486bbcd4225aca0aa0d84bb2db8fecb"
 name = "base"
 version = "0.1.0"
 dependencies = [
+ "chain-policy",
  "field",
  "sys",
- "vmwire",
 ]
 
 [[package]]
@@ -116,6 +125,14 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+
+[[package]]
+name = "chain-policy"
+version = "0.1.0"
+dependencies = [
+ "field",
+ "hacash-sys",
+]
 
 [[package]]
 name = "const-oid"
@@ -266,7 +283,9 @@ name = "field"
 version = "0.1.0"
 dependencies = [
  "base58check",
+ "field-derive",
  "hacash-field",
+ "hacash-sys",
  "hex",
  "sys",
 ]
@@ -384,15 +403,53 @@ version = "0.1.0"
 dependencies = [
  "base",
  "blake2",
+ "chain-policy",
  "field",
+ "hvm-address",
+ "hvm-codegen",
+ "hvm-exec",
  "p256",
  "ripemd",
+ "rv64",
+ "serde_json",
  "sha2 0.10.9",
  "sha3",
  "sys",
  "tiny-keccak",
  "vmwire",
 ]
+
+[[package]]
+name = "hvm-address"
+version = "0.1.0"
+dependencies = [
+ "chain-policy",
+ "field",
+ "hacash-sys",
+]
+
+[[package]]
+name = "hvm-codegen"
+version = "0.1.0"
+dependencies = [
+ "chain-policy",
+ "field",
+ "vmwire",
+]
+
+[[package]]
+name = "hvm-exec"
+version = "0.1.0"
+dependencies = [
+ "chain-policy",
+ "vmwire",
+]
+
+[[package]]
+name = "itoa"
+version = "1.0.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "keccak"
@@ -456,6 +513,12 @@ checksum = "3db8d6ba2cec9eacc40e6e8ccc98931840301f1006e95647ceb2dd5c3aa06f7c"
 dependencies = [
  "libsecp256k1-core",
 ]
+
+[[package]]
+name = "memchr"
+version = "2.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "opaque-debug"
@@ -565,6 +628,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rv64"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "vmwire",
+]
+
+[[package]]
 name = "sec1"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -606,6 +677,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "serde_json"
+version = "1.0.157"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+dependencies = [
+ "itoa",
+ "memchr",
+ "serde",
+ "serde_core",
+ "zmij",
 ]
 
 [[package]]
@@ -745,8 +829,12 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "vmwire"
 version = "0.1.0"
 dependencies = [
+ "action-derive",
+ "base",
  "blake2",
+ "chain-policy",
  "field",
+ "hvm-address",
  "ripemd",
  "sha2 0.10.9",
  "sha3",
@@ -765,3 +853,9 @@ name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"

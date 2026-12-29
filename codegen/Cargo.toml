@@ -1,0 +1,9 @@
+[package]
+name = "hvm-codegen"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chain-policy = { path = "../../protocol/policy" }
+vmwire = { path = "../wire", features = ["program"], default-features = false }
+field = { path = "../../protocol/field", default-features = false }

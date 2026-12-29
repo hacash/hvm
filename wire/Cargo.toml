@@ -1,0 +1,24 @@
+[package]
+name = "vmwire"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+actions = ["dep:base", "dep:action-derive"]
+program = []
+
+hash-kernels = ["program", "dep:blake2", "dep:tiny-keccak"]
+
+[dependencies]
+chain-policy = { path = "../../protocol/policy" }
+hvm-address = { path = "../address" }
+base = { path = "../../protocol/base", optional = true }
+action-derive = { path = "../../protocol/action-derive", optional = true }
+sha2 = "0.10"
+sha3 = "0.10"
+ripemd = "0.1"
+blake2 = { version = "0.10.6", optional = true }
+tiny-keccak = { version = "2.0.2", features = ["keccak"], optional = true }
+sys = { path = "../../protocol/sys", default-features = false }
+field = { path = "../../protocol/field", default-features = false }

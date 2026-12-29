@@ -1,0 +1,9 @@
+[package]
+name = "hvm-address"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+field = { path = "../../protocol/field", default-features = false }
+chain-policy = { path = "../../protocol/policy" }
+sys = { package = "hacash-sys", path = "../../base/sys" }
