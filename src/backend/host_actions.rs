@@ -4,7 +4,7 @@
 use crate::frame::Frame;
 use crate::gas::{GasExtra, StepGas};
 use crate::hosts::ExtPolicy;
-use crate::hosts::{action_spec, map_bridge_itr_err, missing_action};
+use crate::hosts::{action_spec, map_action_error, map_host_fault, missing_action};
 use crate::machine::VmEntry;
 use crate::rt::{itr_err_code, itr_err_fmt, Bytecode, EntryKind, ItrErrCode, SpaceCap, Value};
 use vmwire::rt::callsite::EffectMode;
@@ -80,14 +80,20 @@ pub(super) fn execute(
                         if let Some(diag) = host.diagnostics() {
                             diag.stage_host(kind, &error);
                         }
-                        map_bridge_itr_err(&error)
+                        if inst == ACTION {
+                            map_action_error(&error)
+                        } else {
+                            map_host_fault(&error)
+                        }
                     })?;
                 if let Some(op) = &out.op {
                     host.run_account_op(kind, op, frame.intent_state.current_scope())?;
                 }
                 step_gas.resource(i64::from(out.gas));
                 if produces_value {
-                    let resv = Value::type_from(spec.ret, out.ret,&host.ledger().env().address_policy)?.into_valid_with_cap(cap)?;
+                    let resv =
+                        Value::type_from(spec.ret, out.ret, &host.ledger().env().address_policy)?
+                            .into_valid_with_cap(cap)?;
                     step_gas.resource(gst.act_bytes(resv.val_size()));
                     if consumes_body {
                         *frame.work.peek()? = resv;

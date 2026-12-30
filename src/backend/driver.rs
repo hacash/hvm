@@ -8,7 +8,7 @@ use crate::frame::boundary;
 use crate::frame::Frame;
 use crate::gas::settle_compute_gas;
 use crate::gas::{GasExtra, StepGas};
-use crate::hosts::map_bridge_itr_err;
+use crate::hosts::map_host_fault;
 use crate::machine::VmEntry;
 use crate::machine::SANDBOX_DEADLINE;
 use hvm_exec::{Executor, Poll, Rules, Run, Stop};
@@ -173,7 +173,7 @@ impl<I> CallFrameStack<I> {
                             };
                             let value = binding
                                 .external_call(lib, selector, effect, param)
-                                .map_err(|error| map_bridge_itr_err(&error))?;
+                                .map_err(|error| map_host_fault(&error))?;
                             if let Some(value) = self.settle_immediate(value, cap, policy)? {
                                 return Ok(value);
                             }
@@ -286,7 +286,7 @@ fn run_segment<E: Executor>(
             let (compute, resource) = cost.into_parts();
             let mut step = StepGas::new(compute);
             step.buckets.resource = resource;
-            super::settle_instruction(host, &step, gst)
+            super::settle_instruction(host, &step, gst, Ok(()))
         });
         let body = executor.resume(image, &mut frame.work, &mut run);
         let (result, trap) = run.finish(body);
@@ -325,7 +325,7 @@ fn handle_host(
     let mut step = StepGas::new(host.gas_table().gas(inst as u8));
     frame.work.pc += 1;
     let result = super::services::execute(kind, inst, host, frame, cap, gst, &mut step);
-    super::settle_instruction(host, &step, gst)?;
+    let result = super::settle_instruction(host, &step, gst, result);
     if result.is_err() {
         if let Some(diag) = host.diagnostics() {
             diag.commit_pending();

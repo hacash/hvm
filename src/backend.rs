@@ -9,7 +9,7 @@ use crate::gas::{settle_step, GasExtra, StepGas};
 
 use crate::machine::VmEntry;
 use crate::rt::CallSpec;
-use crate::rt::{ExecCtx, FnSign, FrameBindings, Value, VmrtRes};
+use crate::rt::{ExecCtx, FnSign, FrameBindings, ItrErr, ItrErrCode, Value, VmrtRes};
 use hvm_exec::Executor;
 
 /// A decoded user call after frame permission checks and instruction settlement.
@@ -53,18 +53,33 @@ impl VmEntry<'_> {
     }
 }
 
-/// Settlement faults take precedence over the current local or host fault.
+/// Always charge the step. A settlement fault supersedes a rejection or
+/// instruction fault, but must never hide a fatal state backend failure.
 #[inline]
-fn settle_instruction(
+fn settle_instruction<T>(
     host: &mut VmEntry<'_>,
     step: &StepGas,
     gst: &GasExtra,
-) -> vmwire::rt::VmrtErr {
-    let result = settle_step(host, step, gst);
-    if result.is_err() {
-        if let Some(diag) = host.diagnostics() {
-            diag.discard_cause();
+    result: VmrtRes<T>,
+) -> VmrtRes<T> {
+    match settle_step(host, step, gst) {
+        Ok(()) => result,
+        Err(_)
+            if matches!(
+                &result,
+                Err(ItrErr(
+                    ItrErrCode::StateReadFailed | ItrErrCode::StateDecodeFailed,
+                    _
+                ))
+            ) =>
+        {
+            result
+        }
+        Err(error) => {
+            if let Some(diag) = host.diagnostics() {
+                diag.discard_cause();
+            }
+            Err(error)
         }
     }
-    result
 }

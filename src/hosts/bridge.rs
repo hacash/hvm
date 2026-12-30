@@ -3,18 +3,19 @@
 use crate::hosts::{ExtSpec, HostTable};
 use vmwire::rt::{Bytecode, ItrErr, ItrErrCode};
 
-/// Keep reverts, storage failures and other action failures distinct.
-pub(crate) fn map_bridge_itr_err(e: &sys::Error) -> ItrErr {
-    let code = if e.is_revert() {
-        ItrErrCode::ActCallRevert
-    } else if e.is_fatal() && e.code == sys::storage_code::STATE_DECODE_FAILED {
-        ItrErrCode::StateDecodeFailed
-    } else if e.is_fatal() {
-        ItrErrCode::StateReadFailed
+/// Only a protocol ACTION or its synchronous transfer hook can pass
+/// an existing business rejection through the interpreter.
+pub(crate) fn map_action_error(e: &sys::Error) -> ItrErr {
+    ItrErr::new(vmwire::rt::to_itr_code(e), &e.msg)
+}
+
+/// Lookups, reads and sandbox services cannot reject a chain action.
+pub(crate) fn map_host_fault(e: &sys::Error) -> ItrErr {
+    if e.is_revert() {
+        ItrErr::new(ItrErrCode::ActCallError, &e.msg)
     } else {
-        ItrErrCode::ActCallError
-    };
-    ItrErr::new(code, &e.msg)
+        map_action_error(e)
+    }
 }
 
 pub(crate) fn action_spec(
@@ -27,7 +28,7 @@ pub(crate) fn action_spec(
         if error.is(sys::codes::MISSING_REGISTRY_ENTRY) {
             missing_action(inst, id)
         } else {
-            map_bridge_itr_err(&error)
+            map_host_fault(&error)
         }
     })
 }

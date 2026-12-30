@@ -3,7 +3,7 @@
 use super::hook_plan;
 use super::{VmEntry, WarmState};
 use crate::gas::GasExtra;
-use crate::hosts::map_bridge_itr_err;
+use crate::hosts::map_action_error;
 use crate::hosts::HostTable;
 
 use crate::rt::{GasTable, IntentScope, SpaceCap};
@@ -77,7 +77,7 @@ impl<'a> VmEntry<'a> {
                 if let Some(diag) = self.diagnostics() {
                     diag.stage_host(kind, &error);
                 }
-                map_bridge_itr_err(&error)
+                map_action_error(&error)
             })
     }
 }

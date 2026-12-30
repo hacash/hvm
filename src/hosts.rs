@@ -2,7 +2,9 @@
 mod bridge;
 
 use base::{ActOut, Ledger};
-pub(crate) use bridge::{action_spec, map_bridge_itr_err, missing_action, verify_action};
+pub(crate) use bridge::{
+    action_spec, map_action_error, map_host_fault, missing_action, verify_action,
+};
 
 use sys::{codes, errc, Ret};
 use vmwire::{
@@ -260,7 +262,6 @@ impl HostTable {
     pub(crate) fn sandbox(name: &'static str) -> Self {
         Self::sandbox_for(name, HostInterface::mainnet())
     }
-
 
     pub(crate) fn ext_spec(&self, kind: u16) -> Ret<Option<ExtSpec>> {
         match &self.0 {

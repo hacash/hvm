@@ -1,10 +1,9 @@
 //! Classify return values and reconcile execution failures with settlement failures.
 
 use super::VmEntry;
-use crate::frame::boundary;
 
 use sys::Error;
-use vmwire::rt::{itr_err_fmt, ItrErr, ItrErrCode, Value};
+use vmwire::rt::{itr_err_fmt, ItrErr, ItrErrCode, Value, VmrtRes};
 
 pub(crate) fn entry_error(err: ItrErr) -> Error {
     let prefix = format!("{:?}({}): ", err.0, err.0.sys_code());
@@ -41,11 +40,11 @@ pub(crate) fn merge_entry_errors(body: Error, settle: Error) -> Error {
 }
 
 impl VmEntry<'_> {
-    /// Return a rejection reason for a nonzero result. A zero value signals
-    /// success.
-    pub fn zero_return_reject_detail(rv: &Value) -> Option<String> {
-        let buf_zero = |buf: &[u8]| buf.is_empty() || buf.iter().all(|&b| b == 0);
-        match rv {
+    /// Only a scalar may serve as a chain entry status. Ordinary function
+    /// and sandbox results are data and do not pass through this check.
+    pub fn zero_return_reject_detail(rv: &Value) -> VmrtRes<Option<String>> {
+        let buf_zero = |buf: &[u8]| buf.iter().all(|&b| b == 0);
+        let detail = match rv {
             Value::Nil => None,
             Value::Bool(false) => None,
             Value::Bool(true) => Some("code 1".to_owned()),
@@ -60,15 +59,25 @@ impl VmEntry<'_> {
             Value::Address(addr) => {
                 (!buf_zero(addr.as_bytes())).then(|| format!("address {}", addr.to_readable()))
             }
-            Value::Tuple(_) | Value::Compo(_) => Some(format!("object {}", rv.render())),
-            Value::Handle(_) => Some("handle".to_owned()),
-        }
+            Value::Tuple(_) | Value::Compo(_) | Value::Handle(_) => {
+                let ty = match rv {
+                    Value::Compo(c) if c.is_list() => "list",
+                    Value::Compo(_) => "map",
+                    _ => rv.ty().name(),
+                };
+                return itr_err_fmt!(
+                    ItrErrCode::CastBeFnRetvFail,
+                    "entry status requires a scalar, got {}",
+                    ty
+                );
+            }
+        };
+        Ok(detail)
     }
 
-    /// Validate the return boundary before applying the zero-return rule.
-    pub fn check_vm_return_value(rv: &Value, err_msg: &str) -> vmwire::rt::VmrtRes<()> {
-        boundary::check_vm_boundary_retv(rv)?;
-        match Self::zero_return_reject_detail(rv) {
+    /// A reserved call made inside the interpreter carries a rejection as 605.
+    pub fn check_vm_return_value(rv: &Value, err_msg: &str) -> VmrtRes<()> {
+        match Self::zero_return_reject_detail(rv)? {
             None => Ok(()),
             Some(detail) => itr_err_fmt!(
                 ItrErrCode::ActCallRevert,

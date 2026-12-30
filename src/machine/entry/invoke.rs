@@ -72,37 +72,24 @@ impl VmEntry<'_> {
                 )
             }
         };
-        if let Err(error) = boundary::check_vm_boundary_retv(&value) {
-            // Callback and script returns cross this boundary after their
-            // entry has settled. Preserve the inner error before a transfer
-            // hook translates it to an action error.
-            let error = entry_error(error);
-            if let Some(diag) = self.runtime.diag.as_deref_mut() {
-                diag.fail(
-                    kind,
-                    target,
-                    crate::diag::ExitKind::of(&error),
-                    error.code,
-                    Some(cost),
-                    None,
-                );
-            }
-            return Err(error);
+        // Status is checked after settlement for all three chain entry kinds.
+        // A rejected scalar is observable. An invalid type has no status value.
+        let error = match Self::zero_return_reject_detail(&value) {
+            Ok(None) => return Ok((cost, value)),
+            Ok(Some(detail)) => Error::revert(format!("{label} return error {detail}")),
+            Err(error) => entry_error(error),
+        };
+        if let Some(diag) = self.runtime.diag.as_deref_mut() {
+            diag.fail(
+                kind,
+                target,
+                crate::diag::ExitKind::of(&error),
+                error.code,
+                Some(cost),
+                error.is_revert().then_some(value),
+            );
         }
-        if let Some(detail) = Self::zero_return_reject_detail(&value) {
-            if let Some(diag) = self.runtime.diag.as_deref_mut() {
-                diag.fail(
-                    kind,
-                    target,
-                    crate::diag::ExitKind::Revert,
-                    crate::diag::DIAG_CODE_NONE,
-                    Some(cost),
-                    Some(value),
-                );
-            }
-            return Err(Error::revert(format!("{label} return error {detail}")));
-        }
-        Ok((cost, value))
+        Err(error)
     }
 
     pub(in crate::machine) fn check_entry_param(
