@@ -1,6 +1,6 @@
 //! Bracket each entry with origin restoration, depth tracking and base-gas settlement.
 
-use super::{entry_error, merge_entry_errors, VmEntry};
+use super::{merge_entry_errors, VmEntry};
 use crate::gas::{current_buckets, settle_compute_gas, GasBuckets};
 use crate::rt::{itr_err_fmt, EntryKind, ItrErr, ItrErrCode, Value};
 use base::action::ExecFrom;
@@ -82,17 +82,7 @@ impl VmEntry<'_> {
             (Ok(value), Ok(cost)) => Ok((cost, value)),
             (Ok(_), Err(settle)) => Err(settle),
             (Err(body), Ok(_)) => Err(body),
-            (Err(body), Err(settle)) => {
-                let body_code = body.0;
-                let settle_code = settle.0;
-                let error = merge_entry_errors(entry_error(body), entry_error(settle));
-                let code = if error.code == body_code.sys_code() {
-                    body_code
-                } else {
-                    settle_code
-                };
-                Err(ItrErr(code, error.msg))
-            }
+            (Err(body), Err(settle)) => Err(merge_entry_errors(body, settle)),
         };
         if let Some(diag) = self.runtime.diag.as_deref_mut() {
             diag.depth = depth as u32;

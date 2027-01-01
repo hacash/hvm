@@ -11,7 +11,9 @@ Bind `VmPolicy::bind_versions(chain, 8, 9)` for version-based contract and scrip
 
 ## Follow one main call
 
-Start with [main_call_leg_zero_return_faces](../fullnodetest/hvm-tests/src/machine/tests/contracts.rs). Two short programs differ by one byte. Returning zero succeeds. Returning one reverts. The difference is decided after the interpreter finishes.
+Start with [main_call_leg_zero_return_faces](../fullnodetest/hvm-tests/src/machine/tests/contracts.rs). The [entry status check](src/machine/entry/invoke.rs) runs after settlement. Nil, false, zero integers, empty or all-zero bytes and the all-zero address succeed. Only a boolean true from MainCall, P2SH, Permit or Payable yields a catchable `Revert`. Integer 1 and other rejected results are faults. Ordinary function results are data.
+
+[Construct](src/action/deploy.rs), [Change and Append](src/action/update.rs), and [Deferred](src/machine/instance.rs) fault on every rejected status. The [transaction boundary](../protocol/protocol/src/exec/standard.rs) converts uncaught rejections to faults. An ACTION can still propagate an existing business rejection to an enclosing AST.
 
 | Question | Read in order |
 | --- | --- |
@@ -44,6 +46,54 @@ The HVM driver checks frame permissions before passing the borrowed body to the 
 
 [Block initialization and settlement](src/budget/lifecycle/) and [contract storage fees](src/action/fees.rs) use the same [transient discount quota](src/budget/transient.rs). Action and block errors retain their respective classifications.
 
+## Inheritance and linked libraries
+
+This specification describes the current source. It changes which deployments are accepted. The implementation applies the rule at all heights. It does not introduce a format version or schedule a network activation.
+
+### Admission
+
+For a proposed contract A, let P be its ordered list of direct parents. Define D as the smallest set containing P and every address reached from a member of D through either its library list or its inheritance list. Only P participates in inherited lookup on A. D describes the records whose code must be fixed for A to inherit.
+
+1. Check the proposed record, including address validity, self references, uniqueness within each list and the active size limits. A's direct library addresses must exist. An address may have both roles.
+2. Every member of P must exist, declare no parent of its own and declare neither Change nor Append. A hook that always refuses still counts as a declaration.
+3. Every member of D outside P must exist and declare neither Change nor Append. A library may have its own admitted parents. Those providers and their dependencies count too. A direct library of A outside D may be upgradeable.
+4. Each reserved hook selector can have at most one direct parent provider, even if the instance overrides that hook. The instance may override a single provider. Library links alone never contribute providers. Ordinary function selectors retain declaration-order lookup.
+5. Check the proposed code's static call sites and constructor availability. Runtime checks still apply to the selected implementation, call mode, argument types and effects.
+
+[Deployment](src/action/deploy.rs) and [updates](src/action/update.rs) use the same [graph check](src/contract/admission.rs). The graph is traversed iteratively. Register every direct parent first, enqueue its libraries in declaration order, then process each queued record's libraries followed by its parents. A visited set prevents repeated expansion. Hash table iteration never decides visitation or error order. Repeated visits do not imply successful execution of cyclic calls.
+
+The [current limits](wire/src/rt/cap.rs) allow 12 explicit parents and 64 library slots per record. An independent count caps the distinct addresses in D outside P at the active library limit, currently 64. Shared dependencies count once, regardless of path length. This bounds the traversal to 76 distinct records including parents, in addition to ordinary root library checks, static call checks and lookup. Admission reads neither warm runtime entries nor charge runtime load gas. A large graph can be admitted even when a particular execution would exceed the runtime limit of 20 loaded contracts or 32 call levels.
+
+### Dispatch and ownership
+
+T is the active state instance, C the current implementation owner and L the address at the requested slot in C's library table. The first matching selector wins. Visibility and signature checks apply to that selection. Lookup never adds members of D implicitly.
+
+| Call | Search order | State context |
+| --- | --- | --- |
+| This | T, then T's direct parents | Retain |
+| Self | C only | Retain |
+| Upper | C, then C's direct parents | Retain |
+| Super | C's direct parents only | Retain |
+| Ext | L, then L's direct parents | Switch to L |
+| Use or CODE_CALL | L only | Retain |
+| Reserved hook | Named instance, then its direct parents | Named instance |
+
+The selected code supplies the next library table. Ext with Edit requires external visibility. CODE_CALL retains the current effect mode. See [call candidates](wire/src/rt/callsite/mod.rs), [policy](src/contract/policy.rs), [resolution](src/contract/resolve.rs) and [frame bindings](src/frame/exec.rs).
+
+For example, A inherits U, U links L and L links K. L and K must be locked. A can keep an empty library list. An inherited method of U can call L by its slot, and L can use K. A does not acquire L's public methods, constructors or payment hooks. Calling This inside a Use frame can still resolve a local implementation on A.
+
+### Edits and stored state
+
+The [edit rules](codegen/src/contract/edit.rs) freeze the inheritance list after deployment. The system validates the proposed image before asking the current contract to authorize it. A structural replacement, an edited hook or a changed owner for an existing selector requires Change. Pure additions use Append. Successful edits publish code and edition together. The [loader](src/contract/loader.rs) checks the ledger edition before cache reuse, including after rollback. An immutable code graph does not freeze application data, runtime arguments or callbacks to the instance.
+
+### Design questions
+
+- The graph count reuses the per-record library limit. These limits serve different purposes. A future change to one should explicitly review the other. The count bounds the number of visited records but does not price admission by total decoded bytes.
+- The locked set includes all declared slots, even when a program never calls a slot or uses it only via Ext. That is a conservative policy. Distinguishing uses would require a separate specification for all permitted call paths.
+- Requiring fixed parent implementations still permits a mutable child to override a selector under Change. A library called through Use shares the caller's context. Treat that code as part of the caller's business logic.
+
+Earlier admission allowed duplicate parent hooks when no parent linked a library. Such deployments and edits to such instances now fail. Existing stored images retain runtime lookup order. The revised rule additionally admits contracts with locked dependencies outside the direct parent list. Older nodes can reject these new deployments. Coordinate activation before using the rule on a live network.
+
 ## Contract updates and snapshots
 
 [Admission](src/contract/admission.rs) reads linked records and checks calls against the proposed code. The [update action](src/action/update.rs) then asks the current contract to authorize the edit. On success, [Runtime](src/machine/runtime/mod.rs) stores the new record and edition together and evicts that contract.
@@ -60,12 +110,22 @@ The [schedule](src/gas/schedule.rs) selects the base fee for each entry. [Entry 
 | --- | --- |
 | Review a deployment or update | [Deploy](src/action/deploy.rs) · [Update](src/action/update.rs) · [Inheritance](src/contract/admission.rs) · [Static calls](src/contract/static_calls.rs) · [Fees](src/action/fees.rs) |
 | Trace a transfer from a script address | [Register proof](src/action/p2sh.rs) → [Choose hook](src/machine/hooks/mod.rs) → [Check witness and authorize](src/machine/hooks/p2sh.rs) |
-| Look up an opcode | [Wire definition](wire/src/rt/bytecode/mod.rs) → [Instruction family](exec/src/builtin/mod.rs) → [Dynamic prices](src/gas/schedule.rs) |
+| Look up an opcode | [Instruction table](wire/src/rt/bytecode/mod.rs) → [Local dispatch](exec/src/builtin/mod.rs) or [host dispatch](src/backend/driver.rs) → [Base gas](wire/src/rt/gas.rs) and [dynamic prices](src/gas/schedule.rs) |
 | Follow a storage write | [Storage opcodes](src/backend/services/storage.rs) → [Slot reads](src/state/storage/read.rs) → [Slot mutations](src/state/storage/write.rs) → [Rent calculations](src/state/storage/rent.rs) · [Record layout](src/state/storage/mod.rs) · [Keys](src/state/keys.rs) |
 | Follow a container operation | [Create](exec/src/builtin/container/create.rs) · [Inspect](exec/src/builtin/container/read.rs) · [Edit](exec/src/builtin/container/edit.rs) → [Mutate](exec/src/builtin/container/mutation.rs) |
 | Read a native call | NTFUNC with [concatenated bytes](src/native/functions/concat.rs) or [packed values](src/native/functions/packed.rs) · [NTENV](src/native/environment.rs) · [NTCTL](src/native/control/mod.rs) → [Intent runtime](src/intent/mod.rs) |
 | Follow arithmetic | [Stack operands](exec/src/builtin/arithmetic.rs) · [FIN kernels](exec/src/finance/mod.rs) · [Wide integers](exec/src/math/wide.rs) · [RV64IM](src/calc.rs) |
 | Find regression tests | [Machine](../fullnodetest/hvm-tests/src/machine/tests/) · [Interpreter](../fullnodetest/hvm-tests/src/backend/tests/) · [Native functions](../fullnodetest/hvm-tests/src/native/functions/tests.rs) · [Control operations](../fullnodetest/hvm-tests/src/native/control/tests.rs) · [State](../fullnodetest/hvm-tests/src/state/tests.rs) |
+
+## Instruction definitions
+
+Each byte has one entry in [`define_bytecodes!`](wire/src/rt/bytecode/mod.rs). A bare entry reserves the byte. A live entry supplies the fixed operand width, input and output metadata, mnemonic, execution class and IR form. The [macro](wire/src/rt/bytecode/metadata.rs) generates the bytecode enum, [opcode-specific IR variants](wire/src/rt/ir/node.rs) and lookup tables used by the decoder, compiler and interpreter. Keep the numeric assignments and reserved slots stable.
+
+Use `exec_class()` for dispatch, `ir_form()` for structured representation and `stack_effect()` for the runtime stack. The optional stack effect overrides the historical input and output counts. The payload after `=>` fixes the allowed immediate and child types. For example, `DUP` needs one value and leaves two. The [IR reader](wire/src/rt/ir/parse/mod.rs) accepts it inside an embedded bytecode fragment and rejects it as a standalone node.
+
+The [stack verifier](wire/src/rt/verify/stack.rs) resolves effects that depend on an immediate or the current stack. For straight-line fragments, `verify::infer_fragment_stack` reports the relative height on normal completion. Pass the payload of `IRBYTECODE` or the emitted instructions of an entire `IRLIST` or `IRLISTR`. A single remaining value does not imply that the IR node declares a result. The enclosing block uses `node.return_value()` when deciding whether to insert a `POP`. `IRLIST` (0xfa) and `IRLISTR` (0xf1) preserve intermediate results. Code generation checks that each normal exit leaves exactly zero or one value, respectively, without consuming the enclosing stack. Only explicit blocks count toward `IRLEAVE` depth. An `IRBYTECODE` declares no result.
+
+Each of the 190 live opcodes has a distinct in-memory variant. The [writer](wire/src/rt/ir/codec.rs) encodes `DUP`, `DUPN`, `POPN`, `SWAP`, `REV` and `JOIN` inside `IRBYTECODE`. Reading such a fragment preserves its exact payload and grouping. `IRView` lets visitors borrow operands shared by several variants without changing the opcode.
 
 ## Public entry points
 

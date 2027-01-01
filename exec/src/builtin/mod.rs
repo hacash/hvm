@@ -10,6 +10,7 @@ mod stack;
 mod values;
 
 use crate::{LocalCost, Trap, Work};
+use vmwire::rt::bytecode::ExecClass;
 use vmwire::rt::{itr_err_code, Bytecode, ItrErrCode, Value, VmrtRes};
 
 #[inline(always)]
@@ -27,23 +28,23 @@ fn execute_local(
         fitsh,
         ..
     } = rules;
-    match inst as u8 {
-        0x20..=0x3f => values::execute(inst, code, frame, cap, gst, step_gas, rules.policy),
-        0x40..=0x47 | 0x51 => stack::execute(inst, code, frame, gst, step_gas),
-        0x48..=0x50 | 0x52 => bytes::execute(inst, code, fitsh, frame, cap, gst, step_gas),
-        0x53..=0x5b | 0x68 | 0x6a..=0x6b => {
-            container::create::execute(inst, frame, cap, gst, step_gas)
-        }
-        0x60..=0x64 | 0x69 => container::read::execute(inst, frame, cap, gst, step_gas),
-        0x5c..=0x5f | 0x65..=0x67 | 0x6c..=0x6f => {
+    match inst.exec_class() {
+        ExecClass::Values => values::execute(inst, code, frame, cap, gst, step_gas, rules.policy),
+        ExecClass::Stack => stack::execute(inst, code, frame, gst, step_gas),
+        ExecClass::Bytes => bytes::execute(inst, code, fitsh, frame, cap, gst, step_gas),
+        ExecClass::ContainerCreate => container::create::execute(inst, frame, cap, gst, step_gas),
+        ExecClass::ContainerRead => container::read::execute(inst, frame, cap, gst, step_gas),
+        ExecClass::ContainerEdit => {
             container::edit::execute(inst, fitsh, frame, cap, gst, step_gas)
         }
-        0x79..=0x88 => locals::execute(inst, code, frame, cap, gst, step_gas),
-        0x89..=0x8f => heap::execute(inst, code, frame, cap, gst, step_gas),
-        0xa0..=0xaf => logic::execute(inst, frame, gst, step_gas),
-        0xb0..=0xcf => arithmetic::execute(inst, code, frame, gst, step_gas),
-        0xe0..=0xff => return control::execute(inst, code, frame, diag, cap, gst, step_gas),
-        _ => itr_err_code!(ItrErrCode::InstInvalid),
+        ExecClass::Locals => locals::execute(inst, code, frame, cap, gst, step_gas),
+        ExecClass::Heap => heap::execute(inst, code, frame, cap, gst, step_gas),
+        ExecClass::Logic => logic::execute(inst, frame, gst, step_gas),
+        ExecClass::Arithmetic => arithmetic::execute(inst, code, frame, gst, step_gas),
+        ExecClass::Control => return control::execute(inst, code, frame, diag, cap, gst, step_gas),
+        ExecClass::IrOnly | ExecClass::Host(_) | ExecClass::Reserved => {
+            itr_err_code!(ItrErrCode::InstInvalid)
+        }
     }?;
     Ok(None)
 }

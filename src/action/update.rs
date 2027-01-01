@@ -39,7 +39,7 @@ impl Machine {
             &ctx.env().address_policy,
         )
         .map_err(Error::from)?;
-        let _ = analyze_contract_store(ctx, &caddr, &new_contract)?;
+        let _ = analyze_contract_store(ctx, &caddr, &new_contract, self.config.cap.library)?;
         if new_contract.size() == 0 {
             return Err(errf!("contract content cannot be empty"));
         }
@@ -85,12 +85,15 @@ impl Machine {
         } else {
             AbstCall::Append
         };
-        self.entry(ctx, gas).enter(EntryRequest::Abst {
-            contract: caddr,
-            selector: sys_hook,
-            scope: None,
-            param: Value::Nil,
-        })?;
+        // Change and Append authorize a top-level update. Rejection aborts the transaction.
+        self.entry(ctx, gas)
+            .enter(EntryRequest::Abst {
+                contract: caddr,
+                selector: sys_hook,
+                scope: None,
+                param: Value::Nil,
+            })
+            .map_err(sys::Error::into_fault)?;
         self.runtime
             .commit_contract_update(&mut VMState::wrap(ctx.layer()), &caddr, &new_contract);
         Ok(())

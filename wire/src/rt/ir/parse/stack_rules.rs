@@ -1,13 +1,11 @@
 //! Validate stack inputs, dynamic arity and list tails against the IR node position.
 
-use super::{
-    InstInvalid, Position, DUP, IR, IRBLOCK, IRBLOCKR, IRBYTECODE, IRLIST, P0, P1, P2, P3,
-    PACKLIST, PACKMAP, PACKTUPLE, POP, PU16, PU8, ROLL0,
-};
+use super::{InstInvalid, Position, IR, P0, P1, P2, P3, PACKMAP, PU16, PU8};
 use crate::itr_err_fmt;
+use crate::rt::bytecode::IrForm;
 use crate::rt::{Bytecode, BytecodeMetadata, ItrErr, VmrtErr};
 
-pub(super) fn validate_stack_access(
+pub(in crate::rt::ir) fn validate_stack_access(
     inst: Bytecode,
     meta: BytecodeMetadata,
     context: Position,
@@ -21,14 +19,20 @@ pub(super) fn validate_stack_access(
             inst
         );
     }
-    if meta.input == 255 && !is_dynamic_stack_opcode_allowed(inst, context) {
+    let form = inst.ir_form();
+    if meta.input == 255
+        && !matches!(form, IrForm::Pop | IrForm::Bytecodes | IrForm::Array)
+        && !(form == IrForm::ListTail && context == Position::ListTail)
+    {
         return itr_err_fmt!(
             InstInvalid,
             "{:?} has dynamic stack input and is not representable as a standalone IRNode",
             inst
         );
     }
-    if is_hidden_stack_input_opcode(inst) && !is_stack_value_opcode_allowed(inst, context) {
+    // After the multi-output and dynamic-input checks, DUP is the
+    // remaining raw-only instruction. ROLL0 needs a stack-value operand.
+    if form == IrForm::RawOnly || (form == IrForm::StackValue && context != Position::StackValue) {
         return itr_err_fmt!(
             InstInvalid,
             "{:?} reads an existing stack value and is not representable as a standalone IRNode",
@@ -36,33 +40,6 @@ pub(super) fn validate_stack_access(
         );
     }
     Ok(())
-}
-
-fn is_ir_container_opcode(inst: Bytecode) -> bool {
-    matches!(inst, IRBYTECODE | IRLIST | IRBLOCK | IRBLOCKR)
-}
-
-fn is_stack_list_tail_opcode(inst: Bytecode) -> bool {
-    matches!(inst, PACKLIST | PACKMAP | PACKTUPLE)
-}
-
-// These instructions read the existing stack top without declaring it in their metadata.
-fn is_hidden_stack_input_opcode(inst: Bytecode) -> bool {
-    matches!(inst, DUP | ROLL0)
-}
-
-// I-3: only `ROLL0` is allowed in a `StackValue` slot, keeping IR round-trips deterministic
-// (`DUP`/`ROLL n` would be ambiguous about which stack value the surrounding op reads).
-fn is_stack_value_opcode_allowed(inst: Bytecode, context: Position) -> bool {
-    context == Position::StackValue && inst == ROLL0
-}
-
-// I-1: opcodes with `meta.input == 255` (dynamic stack input) can't stand alone as IRNodes — only as
-// `POP`, IR containers, or `PACKLIST/PACKMAP/PACKTUPLE` at an IRLIST tail; otherwise raw `IRBYTECODE`.
-fn is_dynamic_stack_opcode_allowed(inst: Bytecode, context: Position) -> bool {
-    inst == POP
-        || is_ir_container_opcode(inst)
-        || (context == Position::ListTail && is_stack_list_tail_opcode(inst))
 }
 
 fn irnode_const_usize<X>(node: &IR<X>) -> Option<usize> {
@@ -93,7 +70,7 @@ pub fn validate_irlist_stack_tail<X: crate::rt::ir::IRExtension>(list: &[Box<IR<
         return Ok(());
     };
     let inst = Bytecode::try_from_u8(last.bytecode())?;
-    if !is_stack_list_tail_opcode(inst) {
+    if inst.ir_form() != IrForm::ListTail {
         return Ok(());
     }
     if list.len() < 2 {

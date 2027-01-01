@@ -39,7 +39,12 @@ impl Machine {
                 return Err(errf!("contract revision must be 0 on deploy"));
             }
         }
-        let has_construct = crate::contract::analyze_contract_store(ctx, &caddr, &req.contract)?;
+        let has_construct = crate::contract::analyze_contract_store(
+            ctx,
+            &caddr,
+            &req.contract,
+            self.config.cap.library,
+        )?;
         let cargv = &req.construct_argv;
         if !fast_sync && cargv.len() > self.config.cap.value_size {
             return Err(errf!("construct argv size overflow"));
@@ -81,12 +86,15 @@ impl Machine {
         // Construct fails.
         VMState::wrap(ctx.layer()).contract_set_sync_edition(&caddr, &req.contract);
         if has_construct {
-            self.entry(ctx, gas).enter(EntryRequest::Abst {
-                contract: caddr,
-                selector: AbstCall::Construct,
-                scope: None,
-                param: Value::Bytes(cargv.to_vec()),
-            })?;
+            // Construct runs only at the top level. Rejection aborts the transaction.
+            self.entry(ctx, gas)
+                .enter(EntryRequest::Abst {
+                    contract: caddr,
+                    selector: AbstCall::Construct,
+                    scope: None,
+                    param: Value::Bytes(cargv.to_vec()),
+                })
+                .map_err(sys::Error::into_fault)?;
         }
         Ok(())
     }

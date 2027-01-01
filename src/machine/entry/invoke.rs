@@ -21,10 +21,16 @@ impl VmEntry<'_> {
     }
 
     pub(crate) fn enter(&mut self, entry: EntryRequest) -> Ret<(GasBuckets, Value)> {
-        let (kind, target) = match &entry {
-            EntryRequest::Main(_) => (EntryKind::Main, None),
-            EntryRequest::Abst { contract, .. } => (EntryKind::Abst, Some(contract.to_addr())),
-            EntryRequest::P2sh { owner, .. } => (EntryKind::P2sh, Some(*owner)),
+        let (kind, target, allow_revert) = match &entry {
+            EntryRequest::Main(_) => (EntryKind::Main, None, true),
+            EntryRequest::Abst {
+                contract, selector, ..
+            } => (
+                EntryKind::Abst,
+                Some(contract.to_addr()),
+                super::returns::can_revert(*selector),
+            ),
+            EntryRequest::P2sh { owner, .. } => (EntryKind::P2sh, Some(*owner), true),
         };
         let (cost, value, label) = match entry {
             EntryRequest::Main(code) => {
@@ -74,10 +80,18 @@ impl VmEntry<'_> {
         };
         // Status is checked after settlement for all three chain entry kinds.
         // A rejected scalar is observable. An invalid type has no status value.
-        let error = match Self::zero_return_reject_detail(&value) {
+        let (error, returned) = match Self::zero_return_reject_detail(&value) {
             Ok(None) => return Ok((cost, value)),
-            Ok(Some(detail)) => Error::revert(format!("{label} return error {detail}")),
-            Err(error) => entry_error(error),
+            Ok(Some(detail)) => {
+                let msg = format!("{label} return error {detail}");
+                let error = if super::returns::status_reverts(&value, allow_revert) {
+                    Error::revert(msg)
+                } else {
+                    Error::fault(msg)
+                };
+                (error, Some(value))
+            }
+            Err(error) => (entry_error(error), None),
         };
         if let Some(diag) = self.runtime.diag.as_deref_mut() {
             diag.fail(
@@ -86,7 +100,7 @@ impl VmEntry<'_> {
                 crate::diag::ExitKind::of(&error),
                 error.code,
                 Some(cost),
-                error.is_revert().then_some(value),
+                returned,
             );
         }
         Err(error)

@@ -5,10 +5,11 @@ use super::bytecode::Bytecode;
 use super::error::{itr_err_code, itr_err_fmt, ItrErrCode, VmrtRes};
 mod instruction;
 pub mod native_catalog;
-use instruction::{verify_jump_dests, verify_valid_instruction};
+pub(crate) use instruction::{check_ir_opcode, check_ir_operands};
+use instruction::{verify_jump_dests, verify_valid_instruction, StreamKind};
 
 mod stack;
-pub use stack::StackShape;
+pub use stack::{infer_fragment_stack, StackShape};
 use stack::{verify_linear_stack_effects, verify_literal_fin_stack_prefix};
 
 /// Initial operand-stack shape assumed by verification (old
@@ -18,6 +19,8 @@ pub enum VerifyEntryStack {
     Empty,
     Argv,
     OptionalArgv,
+    /// Exact total height at a CODE_CALL handover, including the argument.
+    Shared(usize),
 }
 
 /// Old `rt::ensure_terminal_instruction`: RET/END/ERR/ABT or a user-call
@@ -47,6 +50,29 @@ fn verify_with_actions(
     entry_stack: VerifyEntryStack,
     check_action: &mut dyn FnMut(Bytecode, u8) -> VmrtRes<()>,
 ) -> VmrtRes<Vec<u8>> {
+    let instable = verify_stream(codes, max_push_buf_len, check_action, StreamKind::Bytecode)?;
+    verify_linear_stack_effects(codes, entry_stack)?;
+    verify_literal_fin_stack_prefix(codes)?;
+    Ok(instable)
+}
+
+/// Static validation for a complete, emitted VmIR body. The code generator
+/// verifies stack paths and logical jump ownership using the source tree.
+/// Neither can be reconstructed from the returned instruction boundaries.
+pub fn verify_ir_bytecodes_with_actions(
+    codes: &[u8],
+    max_push_buf_len: usize,
+    check_action: &mut dyn FnMut(Bytecode, u8) -> VmrtRes<()>,
+) -> VmrtRes<Vec<u8>> {
+    verify_stream(codes, max_push_buf_len, check_action, StreamKind::VmIR)
+}
+
+fn verify_stream(
+    codes: &[u8],
+    max_push_buf_len: usize,
+    check_action: &mut dyn FnMut(Bytecode, u8) -> VmrtRes<()>,
+    kind: StreamKind,
+) -> VmrtRes<Vec<u8>> {
     let cl = codes.len();
     if cl == 0 {
         return itr_err_code!(ItrErrCode::CodeEmpty);
@@ -59,10 +85,9 @@ fn verify_with_actions(
             cl
         );
     }
-    let (instable, jumpdests) = verify_valid_instruction(codes, max_push_buf_len, check_action)?;
+    let (instable, jumpdests) =
+        verify_valid_instruction(codes, max_push_buf_len, check_action, kind)?;
     verify_jump_dests(&instable, &jumpdests)?;
-    verify_linear_stack_effects(codes, entry_stack)?;
-    verify_literal_fin_stack_prefix(codes)?;
     Ok(instable)
 }
 

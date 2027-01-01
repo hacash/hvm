@@ -4,17 +4,22 @@ use super::{AbstCall, ContractSto, ContractUserFunc};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use vmwire::itr_err_fmt;
+use vmwire::rt::verify::VerifyEntryStack;
 use vmwire::rt::{
     calc, verify, Bytecode, CodeStuff, CodeType, FuncArgvTypes, ItrErr, ItrErrCode, SpaceCap,
     ValueTy, VmrtErr, VmrtRes,
 };
 
 /// Borrow VM bytecode and compile IR for verification or call-site scanning.
-/// This step alone does not validate the resulting instructions.
+/// A contract function receives a packed argument. Borrowed bytecode
+/// still requires verification before execution.
 pub fn executable_bytes(ctype: CodeType, data: &[u8]) -> VmrtRes<Cow<'_, [u8]>> {
     match ctype {
         CodeType::Bytecode => Ok(Cow::Borrowed(data)),
-        CodeType::IRNode => crate::convert_ir_to_runtime_bytecode(data).map(Cow::Owned),
+        CodeType::IRNode => {
+            crate::convert_ir_to_runtime_bytecode_with_entry(data, VerifyEntryStack::Argv)
+                .map(Cow::Owned)
+        }
         CodeType::RV64IM => itr_err_fmt!(
             ItrErrCode::CodeTypeError,
             "calc code type is only valid on contract user functions"
@@ -26,9 +31,13 @@ pub(super) fn convert_and_verify<'a>(
     cap: &SpaceCap,
     ctype: CodeType,
     data: &'a [u8],
+    entry: VerifyEntryStack,
     check_action: &mut dyn FnMut(Bytecode, u8) -> VmrtRes<()>,
 ) -> VmrtRes<Cow<'a, [u8]>> {
-    let bytecodes = executable_bytes(ctype, data)?;
+    let bytecodes = match ctype {
+        CodeType::IRNode => Cow::Owned(crate::generate_stored(data, entry)?),
+        _ => executable_bytes(ctype, data)?,
+    };
     if bytecodes.len() > cap.function_size {
         return itr_err_fmt!(
             ItrErrCode::CodeTooLong,
@@ -38,7 +47,11 @@ pub(super) fn convert_and_verify<'a>(
             cap.function_size
         );
     }
-    verify::verify_bytecodes_for_cap_with_actions(&bytecodes, cap.value_size, check_action)?;
+    if ctype == CodeType::IRNode {
+        verify::verify_ir_bytecodes_with_actions(&bytecodes, cap.value_size, check_action)?;
+    } else {
+        verify::verify_bytecodes_for_cap_with_actions(&bytecodes, cap.value_size, check_action)?;
+    }
     Ok(bytecodes)
 }
 
@@ -66,6 +79,7 @@ pub(super) fn checked_bytes<'a>(
         cap,
         stuff.parse_conf()?.code_type(),
         &stuff.data,
+        VerifyEntryStack::Argv,
         check_action,
     )
 }
@@ -132,7 +146,7 @@ pub(super) fn verify_user_func_code_with_actions(
     let data = &func.code_stuff.data;
     match ctype {
         CodeType::Bytecode | CodeType::IRNode => {
-            convert_and_verify(cap, ctype, data, check_action).map(|_| ())
+            convert_and_verify(cap, ctype, data, VerifyEntryStack::Argv, check_action).map(|_| ())
         }
         CodeType::RV64IM => {
             if func.fncnf[0] != 0 {

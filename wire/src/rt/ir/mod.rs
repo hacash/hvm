@@ -25,4 +25,6 @@ pub use construct::*;
 pub use literal::*;
 pub use node::*;
 pub use parameterized::*;
-pub use parse::{parse_ir_block, parse_ir_list, parse_ir_node_one, validate_irlist_stack_tail};
+pub use parse::{
+    parse_ir_block, parse_ir_body, parse_ir_list, parse_ir_node_one, validate_irlist_stack_tail,
+};

@@ -8,10 +8,15 @@ use crate::rt::{
     ExecCtx, FnSign, FrameBindings, FuncArgvTypes, ItrErr, ItrErrCode, SpaceCap, Value,
 };
 use std::sync::Arc;
+use vmwire::rt::verify::VerifyEntryStack;
 
 /// The bytecode cache does not affect the per-entry fee on the raw IR.
-fn executable(fnobj: &FnObj, gst: &GasExtra) -> vmwire::rt::VmrtRes<(Arc<Vec<u8>>, i64)> {
-    let codes = fnobj.exec_bytecodes()?;
+fn executable(
+    fnobj: &FnObj,
+    gst: &GasExtra,
+    entry: VerifyEntryStack,
+) -> vmwire::rt::VmrtRes<(Arc<Vec<u8>>, i64)> {
+    let codes = fnobj.exec_bytecodes_with_entry(entry)?;
     let fee = if fnobj.is_irnode() {
         gst.ir_format_bytes(fnobj.codes.len())
     } else {
@@ -52,7 +57,12 @@ impl Frame {
         }
         let mut intent_state = crate::intent::IntentScopeState::default();
         intent_state.reset(bindings.intent_scope);
-        let (codes, ir_format_fee_pending) = executable(fnobj, gst)?;
+        let entry = if ops.is_empty() {
+            VerifyEntryStack::Empty
+        } else {
+            VerifyEntryStack::Argv
+        };
+        let (codes, ir_format_fee_pending) = executable(fnobj, gst, entry)?;
         Ok(Self {
             code: codes,
             work: hvm_exec::Work::new(ops, ops_cap, loc_cap),
@@ -106,7 +116,8 @@ impl Frame {
         self.bindings = bindings;
         self.work.pc = 0;
         self.exec = exec;
-        let (code, fee) = executable(fnobj, gst)?;
+        let entry = VerifyEntryStack::Shared(self.work.operands().len());
+        let (code, fee) = executable(fnobj, gst, entry)?;
         self.code = code;
         self.ir_format_fee_pending = fee;
         self.sign = Some(sign);

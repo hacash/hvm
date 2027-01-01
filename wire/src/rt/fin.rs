@@ -210,27 +210,18 @@ const FIN_SPECS: &[FinSpec] = &[
 
 #[inline(always)]
 pub fn is_fin_family(family: Bytecode) -> bool {
-    matches!(
-        family,
-        Bytecode::FIN2
-            | Bytecode::FIN3
-            | Bytecode::FIN4
-            | Bytecode::FINP3
-            | Bytecode::FINP4
-            | Bytecode::FINPOW3
-    )
+    family.is_fin_family()
 }
 
 pub fn fin_family_argc(family: Bytecode) -> VmrtRes<u8> {
-    match family {
-        Bytecode::FIN2 => Ok(2),
-        Bytecode::FIN3 | Bytecode::FINP3 | Bytecode::FINPOW3 => Ok(3),
-        Bytecode::FIN4 | Bytecode::FINP4 => Ok(4),
-        _ => itr_err_fmt!(
+    if family.is_fin_family() {
+        Ok(family.metadata().input)
+    } else {
+        itr_err_fmt!(
             ItrErrCode::InstParamsErr,
             "not a fin family opcode: {:?}",
             family
-        ),
+        )
     }
 }
 

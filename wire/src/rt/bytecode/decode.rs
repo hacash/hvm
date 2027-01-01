@@ -1,6 +1,6 @@
 //! Borrowed instruction boundaries. This layer decodes only. The execution
 //! verifier and the IR fragment checker impose their own opcode policies.
-use super::Bytecode;
+use super::{Bytecode, IrForm};
 use crate::rt::{ItrErr, ItrErrCode, VmrtRes};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,6 +34,21 @@ impl From<DecodeError> for ItrErr {
     }
 }
 
+impl Bytecode {
+    /// The caller has already checked the fixed operand width.
+    pub(crate) fn payload_len(self, operands: &[u8]) -> usize {
+        if self.ir_form() == IrForm::Buffer {
+            match *operands {
+                [len] => len as usize,
+                [hi, lo] => u16::from_be_bytes([hi, lo]) as usize,
+                _ => unreachable!("invalid buffer length width"),
+            }
+        } else {
+            0
+        }
+    }
+}
+
 impl<'a> Instruction<'a> {
     #[inline]
     pub fn decode(bytes: &'a [u8], offset: usize) -> Result<Self, DecodeError> {
@@ -59,11 +74,7 @@ impl<'a> Instruction<'a> {
             end,
             payload: false,
         })?;
-        let size = match opcode {
-            Bytecode::PBUF => operands[0] as usize,
-            Bytecode::PBUFL => u16::from_be_bytes([operands[0], operands[1]]) as usize,
-            _ => 0,
-        };
+        let size = opcode.payload_len(operands);
         let payload = bytes.get(end..end + size).ok_or(DecodeError::Truncated {
             opcode,
             start: end,

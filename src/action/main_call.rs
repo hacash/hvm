@@ -16,11 +16,12 @@ impl Machine {
             conf: Uint1::from(req.codeconf),
             data: BytesW2::from(req.codes).map_err(|e| errc(codes::INVALID_FORMAT, e.msg))?,
         };
-        FnObj::prepare(
+        FnObj::prepare_with_entry(
             0,
             stuff.try_into()?,
             None,
             &self.config.cap,
+            vmwire::rt::verify::VerifyEntryStack::Empty,
             &mut |op, id| verify_action(&self.config.bridge, op, id),
         )
         .map_err(Error::from)

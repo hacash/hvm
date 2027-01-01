@@ -71,12 +71,15 @@ impl Machine {
     pub(super) fn drain_callbacks(&mut self, ctx: &mut dyn Ledger, mut gas: Gas<'_>) -> Rerr {
         let callbacks = self.runtime.volatile.deferred_registry.drain_lifo();
         for item in callbacks {
-            self.entry(ctx, gas.reborrow()).enter(EntryRequest::Abst {
-                contract: item.addr,
-                selector: AbstCall::Deferred,
-                scope: item.intent_scope,
-                param: Value::Nil,
-            })?;
+            // Deferred callbacks run after all AST scopes have closed. Rejection aborts the transaction.
+            self.entry(ctx, gas.reborrow())
+                .enter(EntryRequest::Abst {
+                    contract: item.addr,
+                    selector: AbstCall::Deferred,
+                    scope: item.intent_scope,
+                    param: Value::Nil,
+                })
+                .map_err(sys::Error::into_fault)?;
         }
         Ok(())
     }

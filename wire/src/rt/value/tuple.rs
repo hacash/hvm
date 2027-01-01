@@ -45,6 +45,9 @@ impl TupleItem {
 
     /// Value-by-value content equality (old `TupleItem::content_eq`).
     pub fn content_eq(&self, other: &TupleItem) -> VmrtRes<bool> {
+        if self.ptr_eq(other) {
+            return Ok(true);
+        }
         if self.len() != other.len() {
             return Ok(false);
         }

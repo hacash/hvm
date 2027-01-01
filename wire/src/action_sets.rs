@@ -20,7 +20,6 @@ macro_rules! __env_funcs_action_group {
             action SigsetAtLeast = $crate::envfunc::SigsetAtLeast scope = CALL_ONLY,
             action HacdInscNum = $crate::envfunc::HacdInscNum scope = CALL_ONLY,
             action HacdInscGet = $crate::envfunc::HacdInscGet scope = CALL_ONLY,
-            action HacdNameList = $crate::envfunc::HacdNameList scope = CALL_ONLY,
             action HacdOwnerAddrs = $crate::envfunc::HacdOwnerAddrs scope = CALL_ONLY,
             action HacdSmelt = $crate::envfunc::HacdSmelt scope = CALL_ONLY,
             action HacdNumberBatch = $crate::envfunc::HacdNumberBatch scope = CALL_ONLY,

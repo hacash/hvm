@@ -10,34 +10,15 @@ pub use prices::Prices;
 mod comparison;
 pub use comparison::value_compare_fee;
 
-/// A service needed by the decoded instruction. Only the HVM driver is
-/// responsible for authorizing the operation and settling its cost.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum HostKind {
-    Action,
-    UserCall,
-    Native,
-    Volatile,
-    Log,
-    Status,
-    Storage,
-}
+pub use rt::bytecode::HostKind;
 
 /// Call after checked decoding. Reserved bytes and IR are never host sites.
 #[inline]
 pub fn host_kind(op: Bytecode) -> Option<HostKind> {
-    use Bytecode::*;
-    Some(match op {
-        ACTION | ACTVIEW | ACTENV => HostKind::Action,
-        CODE_CALL | CALL | CALLEXT | CALLEXTVIEW | CALLUSEVIEW | CALLUSEPURE | CALLTHIS
-        | CALLSELF | CALLSUPER | CALLSELFVIEW | CALLSELFPURE => HostKind::UserCall,
-        NTENV | NTCTL | NTFUNC => HostKind::Native,
-        GPUT | GGET | MPUT | MGET | MONCE | MTAKE | MPATCH => HostKind::Volatile,
-        LOG1 | LOG2 | LOG3 | LOG4 => HostKind::Log,
-        SPUT | SGET => HostKind::Status,
-        SSTAT | SLOAD | SPATCH | SEDIT | SDEL | SNEW | SRECV | SRENT => HostKind::Storage,
-        _ => return None,
-    })
+    match op.exec_class() {
+        rt::bytecode::ExecClass::Host(kind) => Some(kind),
+        _ => None,
+    }
 }
 
 #[inline]

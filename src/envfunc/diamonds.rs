@@ -1,7 +1,7 @@
 //! Read ownership, inscriptions and smelt data for HACD queries.
 
 use super::{
-    out, HacdInscGet, HacdInscNum, HacdLifeGeneBatch, HacdNameList, HacdNumberBatch,
+    out, HacdInscGet, HacdInscNum, HacdLifeGeneBatch, HacdNumberBatch,
     HacdOwnerAddrs, HacdSmelt, HacdVisualGeneBatch,
 };
 use base::corestate::CoreState;
@@ -44,37 +44,6 @@ pub fn hacd_insc_get(a: &HacdInscGet, ctx: &mut dyn Ledger) -> Ret<ActOut> {
         ));
     }
     out(a, diaobj.inscripts.as_list()[idx].content.to_vec())
-}
-
-pub fn hacd_name_list(a: &HacdNameList, ctx: &mut dyn Ledger) -> Ret<ActOut> {
-    const DNM_SZ: usize = DiamondName::SIZE;
-    let owned = {
-        let state = CoreState::wrap(ctx.layer());
-        state.diamond_owned(&a.addr)?.unwrap_or_default()
-    };
-    let names = owned.names.as_ref();
-    if names.len() % DNM_SZ != 0 {
-        return Err(sys::errf!(
-            "address {} diamond names length {} invalid",
-            a.addr.to_readable(),
-            names.len()
-        ));
-    }
-    let limit = a.limit.uint() as usize;
-    if limit > 200 {
-        return Err(sys::errf!("limit {} cannot exceed 200", limit));
-    }
-    if limit == 0 {
-        return out(a, vec![]);
-    }
-    let page = a.page.uint() as usize;
-    let unit = limit * DNM_SZ;
-    let start = page.saturating_mul(unit);
-    if start >= names.len() {
-        return out(a, vec![]);
-    }
-    let end = start.saturating_add(unit).min(names.len());
-    out(a, names[start..end].to_vec())
 }
 
 pub fn hacd_owner_addrs(a: &HacdOwnerAddrs, ctx: &mut dyn Ledger) -> Ret<ActOut> {

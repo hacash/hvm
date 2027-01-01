@@ -1,55 +1,16 @@
-//! Leaf instructions, immediate parameters and empty operands.
-
+//! Literal operands used by instruction builders.
 use super::IR;
 use crate::rt::Bytecode;
 
 #[derive(Debug, Clone)]
-pub struct IRNodeEmpty {}
-
-impl IRNodeEmpty {
-    pub fn hasretval(&self) -> bool {
-        false
-    }
-    pub fn bytecode(&self) -> u8 {
-        0
-    }
-    pub fn is_serialization_elided(&self) -> bool {
-        true
-    }
-    pub fn print(&self) -> String {
-        String::new()
-    }
-}
-
-/// An IRLIST result surviving a consuming guard on a duplicate value.
-/// This in-memory marker emits no instruction and has no wire encoding.
-#[derive(Debug, Clone)]
-pub struct IRNodeTopStackValue {}
-
-impl IRNodeTopStackValue {
-    pub fn hasretval(&self) -> bool {
-        true
-    }
-
-    pub fn bytecode(&self) -> u8 {
-        0
-    }
-
-    pub fn print(&self) -> String {
-        "<TopStackValue>".to_string()
-    }
-}
-
-#[derive(Debug, Clone)]
 pub struct IRNodeLeaf {
-    pub hrtv: bool,
     pub inst: Bytecode,
     pub text: String,
 }
 
 impl IRNodeLeaf {
-    pub fn hasretval(&self) -> bool {
-        self.hrtv
+    pub fn return_value(&self) -> bool {
+        self.inst.return_value()
     }
     pub fn bytecode(&self) -> u8 {
         self.inst as u8
@@ -59,14 +20,12 @@ impl IRNodeLeaf {
     }
     pub fn nop() -> Self {
         Self {
-            hrtv: false,
             inst: Bytecode::NOP,
             text: "".to_owned(),
         }
     }
-    pub fn notext(hrtv: bool, inst: Bytecode) -> Self {
+    pub fn notext(inst: Bytecode) -> Self {
         Self {
-            hrtv,
             inst,
             text: "".to_owned(),
         }
@@ -81,15 +40,14 @@ impl IRNodeLeaf {
 
 #[derive(Debug, Clone)]
 pub struct IRNodeParam1 {
-    pub hrtv: bool,
     pub inst: Bytecode,
     pub para: u8,
     pub text: String,
 }
 
 impl IRNodeParam1 {
-    pub fn hasretval(&self) -> bool {
-        self.hrtv
+    pub fn return_value(&self) -> bool {
+        self.inst.return_value()
     }
     pub fn bytecode(&self) -> u8 {
         self.inst as u8
@@ -110,14 +68,13 @@ impl IRNodeParam1 {
 
 #[derive(Debug, Clone)]
 pub struct IRNodeParam2 {
-    pub hrtv: bool,
     pub inst: Bytecode,
     pub para: [u8; 2],
 }
 
 impl IRNodeParam2 {
-    pub fn hasretval(&self) -> bool {
-        self.hrtv
+    pub fn return_value(&self) -> bool {
+        self.inst.return_value()
     }
     pub fn bytecode(&self) -> u8 {
         self.inst as u8
@@ -129,14 +86,13 @@ impl IRNodeParam2 {
 
 #[derive(Debug, Clone)]
 pub struct IRNodeParams {
-    pub hrtv: bool,
     pub inst: Bytecode,
     pub para: Vec<u8>,
 }
 
 impl IRNodeParams {
-    pub fn hasretval(&self) -> bool {
-        self.hrtv
+    pub fn return_value(&self) -> bool {
+        self.inst.return_value()
     }
     pub fn bytecode(&self) -> u8 {
         self.inst as u8

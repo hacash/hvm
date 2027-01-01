@@ -80,7 +80,6 @@ hosts! {
         SIGSET_AT_LEAST => ("SigsetAtLeast", "sigset_at_least", 0x0b, Bool, 2),
         HACD_INSC_NUM => ("HacdInscNum", "hacd_insc_num", 0x11, U8, 1),
         HACD_INSC_GET => ("HacdInscGet", "hacd_insc_get", 0x12, Bytes, 2),
-        HACD_NAME_LIST => ("HacdNameList", "hacd_name_list", 0x13, Bytes, 3),
         HACD_OWNER_ADDRS => ("HacdOwnerAddrs", "hacd_owner_addrs", 0x14, Bytes, 1),
         HACD_SMELT => ("HacdSmelt", "hacd_smelt", 0x15, Bytes, 1),
         HACD_NUMBER_BATCH => ("HacdNumberBatch", "hacd_number_batch", 0x16, Bytes, 1),

@@ -68,11 +68,16 @@ impl VmEntry<'_> {
         code_stuff: &crate::rt::CodeStuff,
         prove: Option<Value>,
     ) -> vmwire::rt::VmrtRes<Value> {
-        let code = FnObj::prepare(
+        let code = FnObj::prepare_with_entry(
             0,
             code_stuff.try_into()?,
             None,
             self.cap,
+            if prove.is_some() {
+                verify::VerifyEntryStack::Argv
+            } else {
+                verify::VerifyEntryStack::Empty
+            },
             &mut |_, _| Ok(()),
         )?;
         self.run_body(code, prove, EffectMode::Edit)

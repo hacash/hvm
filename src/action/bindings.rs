@@ -23,7 +23,6 @@ macro_rules! bind_actions {
                 SigsetAtLeast = $crate::envfunc::sigset_at_least,
                 HacdInscNum = $crate::envfunc::hacd_insc_num,
                 HacdInscGet = $crate::envfunc::hacd_insc_get,
-                HacdNameList = $crate::envfunc::hacd_name_list,
                 HacdOwnerAddrs = $crate::envfunc::hacd_owner_addrs,
                 HacdSmelt = $crate::envfunc::hacd_smelt,
                 HacdNumberBatch = $crate::envfunc::hacd_number_batch,

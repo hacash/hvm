@@ -2,7 +2,7 @@
 //! implement the queries by source.
 
 use field::{
-    Address, AddressW1, AssetAmtW1, DiamondName, DiamondNameListMax200, DiamondNumber, Fold64,
+    Address, AddressW1, AssetAmtW1, DiamondName, DiamondNameListMax200, Fold64,
     ListW1, Uint1, Uint2,
 };
 // ===== ACTENV (0x07xx) ======================================================
@@ -121,17 +121,6 @@ pub struct HacdInscGet {
     pub diamond: DiamondName,
     /// 0-based inscription index.
     pub inscidx: Uint1,
-}
-
-/// Syscall: query HACD names owned by `addr`, page/limit (kind 0x0613).
-#[action_derive::action(kind = 0x0613, tx_min = 3, scope = CALL_ONLY, name = "HacdNameList")]
-pub struct HacdNameList {
-    /// The queried account.
-    pub addr: Address,
-    /// Page index.
-    pub page: DiamondNumber,
-    /// Page size (≤ 200).
-    pub limit: DiamondNumber,
 }
 
 /// Syscall: query owner addresses of HACD (kind 0x0614).

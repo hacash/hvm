@@ -1,48 +1,33 @@
 //! Bytecode constraints specific to IR fragments and generated bodies.
-use crate::rt::verify::ensure_terminal_instruction;
-use crate::rt::Bytecode::*;
-use crate::rt::ItrErrCode::*;
+use crate::rt::verify::{check_ir_opcode, check_ir_operands, verify_ir_bytecodes_with_actions};
 use crate::rt::{bytecode::Instruction, Bytecode, VmrtErr};
-use crate::{itr_err_code, itr_err_fmt};
 
+/// Check the static layout of a generated body without selecting a chain's
+/// push-buffer limit or host catalog. The stack proof needs the original tree.
 pub fn verify_ir_runtime_safe_bytecodes(codes: &[u8]) -> VmrtErr {
-    verify_ir_bytecode_stream(codes, /*require_terminal=*/ true)
+    verify_ir_bytecodes_with_actions(codes, usize::from(u16::MAX), &mut |_, _| Ok(())).map(drop)
 }
 
-/// Verify an IR bytecode sub-stream (payload of an `IRNodeBytecodes`); may be non-terminal/empty,
-/// but opcode validity, no IR-only opcodes/absolute jumps, and param alignment must still hold.
+/// A raw payload can be empty or nonterminal. Its jumps are linked only
+/// after emission, but every instruction must be complete and legal now.
 pub fn verify_ir_bytecode_stream_fragment(codes: &[u8]) -> VmrtErr {
-    verify_ir_bytecode_stream(codes, /*require_terminal=*/ false)
-}
-
-fn verify_ir_bytecode_stream(codes: &[u8], require_terminal: bool) -> VmrtErr {
-    let mut i = 0usize;
-    let mut last = None;
+    let mut i = 0;
     while i < codes.len() {
         let inst = Bytecode::try_from_u8(codes[i])?;
-        last = Some(inst);
-        // IR-only opcodes must have been lowered by codegen; a stray one here (e.g. IRBREAK
-        // with `meta.param=0`) would shift the rest of the stream, so reject it.
-        if inst.is_ir_node() {
-            return itr_err_fmt!(
-                InstInvalid,
-                "IR bytecode {:?} leaked into runtime stream",
-                inst
-            );
-        }
-        if matches!(inst, JMPL | BRL) {
-            return itr_err_fmt!(
-                InstInvalid,
-                "absolute jumps are not allowed in IRNode code; use relative jumps"
-            );
-        }
-        i = Instruction::after_opcode(codes, i, inst)?.end();
+        check_ir_opcode(inst)?;
+        let ins = Instruction::after_opcode(codes, i, inst)?;
+        check_ir_operands(inst, ins.operands)?;
+        i = ins.end();
     }
-    if require_terminal {
-        let Some(last) = last else {
-            return itr_err_code!(CodeEmpty);
-        };
-        ensure_terminal_instruction(last)?;
+    Ok(())
+}
+
+/// Ordinary prefix nodes can represent instructions which cannot be
+/// emitted in VmIR. Apply the same restrictions in both emission inputs.
+pub(super) fn check_for_emission(inst: Bytecode, operands: &[u8]) -> VmrtErr {
+    if !inst.is_ir_node() {
+        check_ir_opcode(inst)?;
+        check_ir_operands(inst, operands)?;
     }
     Ok(())
 }

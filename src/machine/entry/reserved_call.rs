@@ -20,7 +20,7 @@ impl VmEntry<'_> {
             vm.abst_call_raw(contract_addr, selector, None, param)
         })?;
         let label = format!("call {}.{selector:?}", contract_addr.to_readable());
-        Self::check_vm_return_value(&value, &label)?;
+        Self::check_entry_status(&value, &label, super::returns::can_revert(selector))?;
         Ok(value)
     }
 

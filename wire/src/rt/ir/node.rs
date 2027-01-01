@@ -2,7 +2,8 @@
 //! Only the closed form has a wire codec.
 use super::literal::*;
 use super::{IRNodeArray, IRNodeBytecodes};
-use crate::rt::Bytecode;
+use crate::itr_err_fmt;
+use crate::rt::{Bytecode, ItrErrCode, VmrtRes};
 use std::convert::Infallible;
 
 pub type VmIR = IR<Infallible>;
@@ -11,7 +12,7 @@ pub type VmIR = IR<Infallible>;
 /// No wire encoding or code generation hook is exposed to extensions.
 pub trait IRExtension {
     fn bytecode(&self) -> u8;
-    fn hasretval(&self) -> bool;
+    fn return_value(&self) -> bool;
     fn print(&self) -> String;
     fn level(&self) -> u8 {
         0
@@ -19,11 +20,8 @@ pub trait IRExtension {
     fn subs(&self) -> usize {
         0
     }
-    fn is_serialization_elided(&self) -> bool {
-        false
-    }
     fn checkretval(&self) -> sys::Rerr {
-        check_result(self.hasretval(), self.bytecode())
+        check_result(self.return_value(), self.bytecode())
     }
 }
 
@@ -31,7 +29,7 @@ impl IRExtension for Infallible {
     fn bytecode(&self) -> u8 {
         match *self {}
     }
-    fn hasretval(&self) -> bool {
+    fn return_value(&self) -> bool {
         match *self {}
     }
     fn print(&self) -> String {
@@ -51,152 +49,299 @@ fn check_result(has_value: bool, opcode: u8) -> sys::Rerr {
     )
 }
 
-macro_rules! accessors {
-    ($variant:ident, $ty:ty, $get:ident, $get_mut:ident) => {
+fn check_immediate(op: Bytecode, bytes: &[u8]) -> VmrtRes<()> {
+    let fixed = usize::from(op.metadata().param);
+    if bytes.len() < fixed || bytes.len() != fixed + op.payload_len(&bytes[..fixed]) {
+        return itr_err_fmt!(
+            ItrErrCode::InstParamsErr,
+            "invalid immediate width for {:?}",
+            op
+        );
+    }
+    Ok(())
+}
+
+/// A payload bound to a single opcode. Only the generated, checked
+/// constructors can form this type. Borrowing cannot replace the opcode.
+#[derive(Clone, Debug)]
+pub struct Operands<T, const OP: u8>(T);
+
+impl<T, const OP: u8> std::ops::Deref for Operands<T, OP> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+macro_rules! define_ir {
+    ($($inst:ident $shape:ident $(<$x:ident>)?;)+) => {
+        #[allow(non_camel_case_types)]
+        #[derive(Clone, Debug)]
+        pub enum IR<X = Infallible> {
+            $($inst(Operands<payload::$shape $(<$x>)?, {Bytecode::$inst as u8}>),)+
+            IRBYTECODE(IRNodeBytecodes),
+            IRLEAVE { depth: u8, value: Option<Box<Self>> },
+            Ext(X),
+        }
+
+        impl<X> IR<X> {
+            fn build(inst: Bytecode, payload: Builder<X>) -> VmrtRes<Self> {
+                // Fixed-size immediates use u8 or [u8; 2]. The remaining
+                // byte vectors must match the same bounds as the decoder.
+                match &payload {
+                    Builder::Params(n) => check_immediate(inst, &n.para)?,
+                    Builder::ParamsSingle(n) => check_immediate(inst, &n.para)?,
+                    _ => {}
+                }
+                match (inst, payload) {
+                    $((Bytecode::$inst, Builder::$shape(n)) => Ok(Self::$inst(Operands(n))),)+
+                    _ => itr_err_fmt!(ItrErrCode::InstInvalid, "invalid IR shape for {:?}", inst),
+                }
+            }
+
+            pub fn view(&self) -> IRView<'_, X> {
+                match self {
+                    $(Self::$inst(n) => IRView::$shape(&n.0),)+
+                    Self::IRBYTECODE(n) => IRView::Bytecodes(n),
+                    Self::IRLEAVE { depth, value } => IRView::Leave { depth, value },
+                    Self::Ext(x) => IRView::Ext(x),
+                }
+            }
+
+            /// Move core operands out in the same order as for_each_child.
+            pub fn into_children(self) -> Vec<Box<Self>> {
+                match self {
+                    $(Self::$inst(n) => Builder::$shape(n.0).into_children(),)+
+                    Self::IRLEAVE { value, .. } => value.into_iter().collect(),
+                    Self::IRBYTECODE(_) | Self::Ext(_) => Vec::new(),
+                }
+            }
+
+            pub fn opcode(&self) -> Option<Bytecode> {
+                match self {
+                    $(Self::$inst(_) => Some(Bytecode::$inst),)+
+                    Self::IRBYTECODE(_) => Some(Bytecode::IRBYTECODE),
+                    Self::IRLEAVE { .. } => Some(Bytecode::IRLEAVE),
+                    Self::Ext(_) => None,
+                }
+            }
+        }
+    };
+}
+
+macro_rules! builder {
+    ($kind:ident, $ty:ty, $get:ident, [$($generic:ident)?], [$($method:ident)?]) => {
+        impl<$($generic)?> $ty {
+            pub fn try_into_ir<$($method)?>(self) -> VmrtRes<IR<X>> {
+                IR::build(self.inst, Builder::$kind(self))
+            }
+            pub fn try_boxed<$($method)?>(self) -> VmrtRes<Box<IR<X>>> {
+                self.try_into_ir().map(IR::boxed)
+            }
+            pub fn boxed<$($method)?>(self) -> Box<IR<X>> {
+                IR::from(self).boxed()
+            }
+        }
         impl<X> From<$ty> for IR<X> {
-            fn from(payload: $ty) -> Self {
-                Self::$variant(payload)
+            fn from(n: $ty) -> Self {
+                n.try_into_ir().expect("opcode must match its IR operands")
             }
         }
         impl<X> IR<X> {
             pub fn $get(&self) -> Option<&$ty> {
-                if let Self::$variant(inner) = self {
-                    Some(inner)
-                } else {
-                    None
-                }
-            }
-            pub fn $get_mut(&mut self) -> Option<&mut $ty> {
-                if let Self::$variant(inner) = self {
-                    Some(inner)
-                } else {
-                    None
-                }
+                if let IRView::$kind(n) = self.view() {Some(n)} else {None}
             }
         }
     };
 }
 
-// List each instruction shape once. Emit the matching payload type, projections
-// and structural operations together so none can forget a child or swap operands.
 macro_rules! ir_shapes {
     (
-        leaves { $( $leaf:ident $leaf_ty:ident $lg:ident $lm:ident ; )* }
-        operators { $( $op:ident $ty:ident $get:ident $get_mut:ident
+        leaves { $( $leaf:ident $leaf_ty:ident $lg:ident ; )* }
+        operators { $( $op:ident $ty:ident $get:ident
             $( [$para:ident : $immediate:ty] )? ($($sub:ident),+) ; )* }
     ) => {
-        #[derive(Debug, Clone)]
-        pub enum IR<X = Infallible> {
+        mod payload {
+            use super::*;
+            $(pub type $leaf = $leaf_ty;)*
+            $(pub type $op<X> = $ty<X>;)*
+            pub type Array<X> = IRNodeArray<X>;
+        }
+
+        // Transient input to the checked constructor, never a tree node.
+        enum Builder<X> {
             $($leaf($leaf_ty),)*
             $($op($ty<X>),)*
             Array(IRNodeArray<X>),
-            Leave { depth: u8, value: Option<Box<Self>> },
-            Ext(X),
         }
-        $(
-            accessors!($leaf, $leaf_ty, $lg, $lm);
-            impl $leaf_ty {
-                pub fn boxed<X>(self) -> Box<IR<X>> { IR::$leaf(self).boxed() }
+
+        impl<X> Builder<X> {
+            fn into_children(self) -> Vec<Box<IR<X>>> {
+                match self {
+                    $(Self::$op(n) => vec![$(n.$sub),+],)*
+                    Self::Array(n) => n.subs,
+                    $(Self::$leaf(_) => Vec::new(),)*
+                }
             }
-        )*
+        }
+
+        /// Read-only projection for algorithms shared by a family of opcodes.
+        pub enum IRView<'a, X = Infallible> {
+            $($leaf(&'a $leaf_ty),)*
+            $($op(&'a $ty<X>),)*
+            Array(&'a IRNodeArray<X>),
+            Bytecodes(&'a IRNodeBytecodes),
+            Leave { depth: &'a u8, value: &'a Option<Box<IR<X>>> },
+            Ext(&'a X),
+        }
+
+        $(builder!($leaf, $leaf_ty, $lg, [], [X]);)*
         $(
             #[derive(Debug, Clone)]
             pub struct $ty<X = Infallible> {
-                pub hrtv: bool,
                 pub inst: Bytecode,
                 $(pub $para: $immediate,)?
                 $(pub $sub: Box<IR<X>>),+
             }
-            accessors!($op, $ty<X>, $get, $get_mut);
+            builder!($op, $ty<X>, $get, [X], []);
             impl<X> $ty<X> {
-                pub fn boxed(self) -> Box<IR<X>> { IR::$op(self).boxed() }
-                pub fn hasretval(&self) -> bool { self.hrtv }
+                pub fn return_value(&self) -> bool { self.inst.return_value() }
                 pub fn bytecode(&self) -> u8 { self.inst as u8 }
             }
         )*
+        builder!(Array, IRNodeArray<X>, as_array, [X], []);
+
         impl<X> IR<X> {
-            /// Visit direct core operands in prefix order. The frontend owns
-            /// the interpretation of children inside an extension payload.
             pub fn for_each_child<'a>(&'a self, mut f: impl FnMut(&'a Self)) {
-                match self {
-                    $(Self::$op(n) => { $(f(&n.$sub);)+ })*
-                    Self::Array(block) => for item in &block.subs { f(item) },
-                    Self::Leave { value: Some(n), .. } => f(n),
-                    Self::Leave { value: None, .. } | Self::Ext(_) $(| Self::$leaf(_))* => (),
+                match self.view() {
+                    $(IRView::$op(n) => { $(f(&n.$sub);)+ })*
+                    IRView::Array(block) => for item in &block.subs { f(item) },
+                    IRView::Leave { value: Some(n), .. } => f(n),
+                    IRView::Leave { value: None, .. } | IRView::Ext(_) | IRView::Bytecodes(_) $(| IRView::$leaf(_))* => (),
                 }
             }
-            /// Transform one level. Callers can carry scopes, record source
-            /// positions or change extension type while descending the tree.
+
             pub fn try_map_children<Y, E>(&self,
                 mut child: impl FnMut(&Self) -> Result<IR<Y>, E>,
                 ext: impl FnOnce(&X) -> Result<IR<Y>, E>
             ) -> Result<IR<Y>, E> {
-                Ok(match self {
-                    $(Self::$leaf(n) => IR::$leaf(n.clone()),)*
-                    $(Self::$op(n) => IR::$op($ty {
-                        hrtv: n.hrtv, inst: n.inst,
+                Ok(match self.view() {
+                    $(IRView::$leaf(n) => n.clone().into(),)*
+                    $(IRView::$op(n) => $ty {
+                        inst: n.inst,
                         $($para: n.$para.clone(),)?
                         $($sub: child(&n.$sub)?.boxed(),)+
-                    }),)*
-                    Self::Array(n) => IR::Array(IRNodeArray {
+                    }.into(),)*
+                    IRView::Array(n) => IRNodeArray {
                         inst: n.inst,
                         subs: n.subs.iter().map(|s| child(s).map(IR::boxed)).collect::<Result<_, E>>()?,
-                    }),
-                    Self::Leave { depth, value } => IR::Leave {
+                    }.into(),
+                    IRView::Bytecodes(n) => IR::IRBYTECODE(n.clone()),
+                    IRView::Leave { depth, value } => IR::IRLEAVE {
                         depth: *depth, value: value.as_deref().map(child).transpose()?.map(IR::boxed)
                     },
-                    Self::Ext(x) => ext(x)?,
+                    IRView::Ext(x) => ext(x)?,
                 })
-            }
-        }
-        impl<X: IRExtension> IR<X> {
-            pub fn bytecode(&self) -> u8 {
-                match self {
-                    $(Self::$op(n) => n.bytecode(),)*
-                    $(Self::$leaf(n) => n.bytecode(),)*
-                    Self::Array(n) => n.inst as u8,
-                    Self::Leave { .. } => Bytecode::IRLEAVE as u8,
-                    Self::Ext(x) => x.bytecode(),
-                }
-            }
-            pub fn hasretval(&self) -> bool {
-                match self {
-                    $(Self::$op(n) => n.hrtv,)*
-                    $(Self::$leaf(n) => n.hasretval(),)*
-                    Self::Array(n) => n.hasretval(),
-                    Self::Leave { .. } => false,
-                    Self::Ext(x) => x.hasretval(),
-                }
             }
         }
     };
 }
 
-ir_shapes! {
-    leaves {
-        Empty IRNodeEmpty as_empty as_empty_mut;
-        TopStackValue IRNodeTopStackValue as_top_stack_value as_top_stack_value_mut;
-        Bytecodes IRNodeBytecodes as_bytecodes as_bytecodes_mut;
-        Leaf IRNodeLeaf as_leaf as_leaf_mut;
-        Param1 IRNodeParam1 as_param1 as_param1_mut;
-        Param2 IRNodeParam2 as_param2 as_param2_mut;
-        Params IRNodeParams as_params as_params_mut;
-    }
-    operators {
-        Single IRNodeSingle as_single as_single_mut (subx);
-        Double IRNodeDouble as_double as_double_mut (subx,suby);
-        Triple IRNodeTriple as_triple as_triple_mut (subx,suby,subz);
-        Quad IRNodeQuad as_quad as_quad_mut (subx,suby,subz,subw);
-        Quint IRNodeQuint as_quint as_quint_mut (suba,subb,subc,subd,sube);
-        Param1Single IRNodeParam1Single as_param1_single as_param1_single_mut [para:u8] (subx);
-        Param1Double IRNodeParam1Double as_param1_double as_param1_double_mut [para:u8] (subx,suby);
-        Param1Triple IRNodeParam1Triple as_param1_triple as_param1_triple_mut [para:u8] (subx,suby,subz);
-        Param1Quad IRNodeParam1Quad as_param1_quad as_param1_quad_mut [para:u8] (subx,suby,subz,subw);
-        Param2Single IRNodeParam2Single as_param2_single as_param2_single_mut [para:[u8;2]] (subx);
-        ParamsSingle IRNodeParamsSingle as_params_single as_params_single_mut [para:Vec<u8>] (subx);
+impl<X> From<IRNodeBytecodes> for IR<X> {
+    fn from(n: IRNodeBytecodes) -> Self {
+        Self::IRBYTECODE(n)
     }
 }
-accessors!(Array, IRNodeArray<X>, as_array, as_array_mut);
+impl IRNodeBytecodes {
+    pub fn boxed<X>(self) -> Box<IR<X>> {
+        IR::IRBYTECODE(self).boxed()
+    }
+}
+
+impl<X> IR<X> {
+    pub fn as_bytecodes(&self) -> Option<&IRNodeBytecodes> {
+        if let Self::IRBYTECODE(n) = self {
+            Some(n)
+        } else {
+            None
+        }
+    }
+    pub fn as_array_mut(&mut self) -> Option<&mut Vec<Box<Self>>> {
+        match self {
+            Self::IRBLOCK(n) => Some(&mut n.0.subs),
+            Self::IRBLOCKR(n) => Some(&mut n.0.subs),
+            Self::IRLIST(n) => Some(&mut n.0.subs),
+            Self::IRLISTR(n) => Some(&mut n.0.subs),
+            _ => None,
+        }
+    }
+    pub fn into_array(self) -> Option<IRNodeArray<X>> {
+        match self {
+            Self::IRBLOCK(n) => Some(n.0),
+            Self::IRBLOCKR(n) => Some(n.0),
+            Self::IRLIST(n) => Some(n.0),
+            Self::IRLISTR(n) => Some(n.0),
+            _ => None,
+        }
+    }
+
+    /// Fixed immediate bytes, including length-prefixed buffer payloads.
+    /// Container counts, embedded bytecode and IRLEAVE use dedicated fields.
+    pub fn operands(&self) -> &[u8] {
+        match self.view() {
+            IRView::Param1(n) => std::slice::from_ref(&n.para),
+            IRView::Param2(n) => &n.para,
+            IRView::Params(n) => &n.para,
+            IRView::Param1Single(n) => std::slice::from_ref(&n.para),
+            IRView::Param1Double(n) => std::slice::from_ref(&n.para),
+            IRView::Param1Triple(n) => std::slice::from_ref(&n.para),
+            IRView::Param1Quad(n) => std::slice::from_ref(&n.para),
+            IRView::Param2Single(n) => &n.para,
+            IRView::ParamsSingle(n) => &n.para,
+            _ => &[],
+        }
+    }
+}
+
+impl<X: IRExtension> IR<X> {
+    pub fn bytecode(&self) -> u8 {
+        match self {
+            Self::Ext(x) => x.bytecode(),
+            _ => self.opcode().unwrap() as u8,
+        }
+    }
+
+    pub fn return_value(&self) -> bool {
+        match self.view() {
+            IRView::Ext(x) => x.return_value(),
+            IRView::Array(n) => n.return_value(),
+            _ => self.opcode().unwrap().return_value(),
+        }
+    }
+}
+ir_shapes! {
+    leaves {
+        Leaf IRNodeLeaf as_leaf;
+        Param1 IRNodeParam1 as_param1;
+        Param2 IRNodeParam2 as_param2;
+        Params IRNodeParams as_params;
+    }
+    operators {
+        Single IRNodeSingle as_single (subx);
+        Double IRNodeDouble as_double (subx,suby);
+        Triple IRNodeTriple as_triple (subx,suby,subz);
+        Quad IRNodeQuad as_quad (subx,suby,subz,subw);
+        Quint IRNodeQuint as_quint (suba,subb,subc,subd,sube);
+        Param1Single IRNodeParam1Single as_param1_single [para:u8] (subx);
+        Param1Double IRNodeParam1Double as_param1_double [para:u8] (subx,suby);
+        Param1Triple IRNodeParam1Triple as_param1_triple [para:u8] (subx,suby,subz);
+        Param1Quad IRNodeParam1Quad as_param1_quad [para:u8] (subx,suby,subz,subw);
+        Param2Single IRNodeParam2Single as_param2_single [para:[u8;2]] (subx);
+        ParamsSingle IRNodeParamsSingle as_params_single [para:Vec<u8>] (subx);
+    }
+}
+
+crate::rt::bytecode::with_ir_opcodes!(define_ir);
 
 impl<X> IR<X> {
     pub fn boxed(self) -> Box<Self> {
@@ -246,7 +391,7 @@ impl<X: IRExtension> IR<X> {
     pub fn subs(&self) -> usize {
         match self {
             Self::Ext(x) => x.subs(),
-            Self::Array(n) => n.subs.len(),
+
             _ => {
                 let mut count = 0;
                 self.for_each_child(|_| count += 1);
@@ -257,22 +402,15 @@ impl<X: IRExtension> IR<X> {
     pub fn level(&self) -> u8 {
         match self {
             Self::Ext(x) => x.level(),
-            Self::Double(n) => n.level(),
-            _ => 0,
+
+            _ => self.as_double().map_or(0, IRNodeDouble::level),
         }
     }
     pub fn checkretval(&self) -> sys::Rerr {
         if let Self::Ext(x) = self {
             return x.checkretval();
         }
-        check_result(self.hasretval(), self.bytecode())
-    }
-    pub fn is_serialization_elided(&self) -> bool {
-        match self {
-            Self::Empty(_) => true,
-            Self::Ext(x) => x.is_serialization_elided(),
-            _ => false,
-        }
+        check_result(self.return_value(), self.bytecode())
     }
 }
 

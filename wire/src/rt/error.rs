@@ -1,8 +1,8 @@
 //! Stable VM runtime error codes. Retired numbers must never be reused.
 //!
-//! Code 0 marks failures without an instruction code. The current domains
-//! use 300..900. Earlier one-byte codes are reserved. The
-//! execution boundary defines a few shared constants for classification.
+//! Code 0 means no instruction code. Only 1 denotes a catchable rejection.
+//! VM faults use 101..=999, independently of compact RV64 guest exits.
+//! Retired: 301..=309, 351..=358, 361..=365, 451..=462, 605 and 65535.
 //! Only ActCallRevert is a revert. Both state backend failures are fatal.
 
 use sys::{Error, ErrorKind};
@@ -39,33 +39,50 @@ pub fn to_itr_code(error: &Error) -> ItrErrCode {
 #[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
 #[allow(non_camel_case_types)]
 pub enum ItrErrCode {
+    /// Catchable business rejection across the VM boundary.
+    ActCallRevert = 1,
+
     // Contract identity, metadata and deployment.
-    ContractError = 301,
-    NotFindContract = 302,
-    AbstTypeError = 303,
-    CodeTypeError = 304,
-    InheritError = 305,
-    LibraryError = 306,
-    CompileError = 307,
-    ContractAddrErr = 308,
-    ContractUpgradeErr = 309,
+    ContractError = 101,
+    NotFindContract = 102,
+    AbstTypeError = 103,
+    CodeTypeError = 104,
+    InheritError = 105,
+    LibraryError = 106,
+    CompileError = 107,
+    ContractAddrErr = 108,
+    ContractUpgradeErr = 109,
 
     // Bytecode, jumps and IR.
-    CodeError = 351,
-    CodeTooLong = 352,
-    CodeOverflow = 353,
-    CodeEmpty = 354,
-    CodeNotWithEnd = 355,
-    JumpOverflow = 356,
-    JumpInDataSeg = 357,
-    IRNodeOverDepth = 358,
+    CodeError = 201,
+    CodeTooLong = 202,
+    CodeOverflow = 203,
+    CodeEmpty = 204,
+    CodeNotWithEnd = 205,
+    JumpOverflow = 206,
+    JumpInDataSeg = 207,
+    IRNodeOverDepth = 208,
 
     // Instruction validation.
-    InstInvalid = 361,
-    InstDisabled = 362,
-    ActDisabled = 363,
-    InstNeverTouch = 364,
-    InstParamsErr = 365,
+    InstInvalid = 221,
+    InstDisabled = 222,
+    ActDisabled = 223,
+    InstNeverTouch = 224,
+    InstParamsErr = 225,
+
+    // Function calls and permissions.
+    CallNotExist = 321,
+    CallLibIdxOverflow = 322,
+    CallInvalid = 323,
+    CallExitInvalid = 324,
+    CallInAbst = 325,
+    CallOtherInMain = 326,
+    CallLocInView = 327,
+    CallInPure = 328,
+    CallOtherInP2sh = 329,
+    CallNoReturn = 330,
+    CallNotExternal = 331,
+    CallArgvTypeFail = 332,
 
     // Execution limits.
     OutOfGas = 401,
@@ -90,20 +107,6 @@ pub enum ItrErrCode {
     GlobalError = 426,
     LogError = 427,
     MemoryKeyExists = 428,
-
-    // Function calls and permissions.
-    CallNotExist = 451,
-    CallLibIdxOverflow = 452,
-    CallInvalid = 453,
-    CallExitInvalid = 454,
-    CallInAbst = 455,
-    CallOtherInMain = 456,
-    CallLocInView = 457,
-    CallInPure = 458,
-    CallOtherInP2sh = 459,
-    CallNoReturn = 460,
-    CallNotExternal = 461,
-    CallArgvTypeFail = 462,
 
     // Value conversions.
     CastFail = 501,
@@ -153,7 +156,6 @@ pub enum ItrErrCode {
     NativeEnvError = 602,
     NativeCtlError = 603,
     ActCallError = 604,
-    ActCallRevert = 605,
 
     // Guest exits and deferred execution.
     UserAbort = 651,
@@ -199,7 +201,7 @@ pub enum ItrErrCode {
     CalcEngineMismatch = 802,
 
     #[default]
-    NeverError = u16::MAX,
+    NeverError = 999,
 }
 
 impl ItrErrCode {

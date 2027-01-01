@@ -8,10 +8,32 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use vmwire::itr_err_fmt;
+use vmwire::rt::verify::VerifyEntryStack;
 use vmwire::rt::{
     calc, Bytecode, CodePkg, CodeType, ContractAddress, FnSign, FuncArgvTypes, ItrErr, ItrErrCode,
     SpaceCap, VmrtErr, VmrtRes,
 };
+
+#[derive(Debug)]
+struct Compiled {
+    entry: VerifyEntryStack,
+    bytes: Arc<Vec<u8>>,
+}
+
+impl Compiled {
+    fn covers(&self, requested: VerifyEntryStack) -> bool {
+        use VerifyEntryStack::*;
+        // An extra unknown prefix preserves input windows and equal-height
+        // joins. Limit this shortcut to VM-sized stacks. Synthetic large
+        // heights must still go through checked stack arithmetic.
+        self.entry == requested
+            || match (self.entry, requested) {
+                (Empty | Argv, OptionalArgv) | (Empty, Argv) => true,
+                (Empty | Argv, Shared(n)) => (1..=SpaceCap::new(0).stack_slot).contains(&n),
+                _ => false,
+            }
+    }
+}
 
 /// Original function data, execution metadata and reusable native or VM code.
 #[derive(Debug, Clone)]
@@ -23,7 +45,7 @@ pub struct FnObj<K = calc::verify::VerifiedKernel> {
     /// Original payload. IR fees depend on this length, even on cache hits.
     pub codes: Arc<Vec<u8>>,
     /// May be initialized during admission or on first use.
-    compiled: Arc<OnceLock<Arc<Vec<u8>>>>,
+    compiled: Arc<OnceLock<Compiled>>,
     /// Backend representation of a verified RV64IM kernel.
     rv64im: Option<Arc<K>>,
 }
@@ -44,14 +66,29 @@ impl<K> FnObj<K> {
         cap: &SpaceCap,
         check_action: &mut dyn FnMut(Bytecode, u8) -> VmrtRes<()>,
     ) -> VmrtRes<Self> {
+        Self::prepare_with_entry(fncnf, pkg, agvty, cap, VerifyEntryStack::Argv, check_action)
+    }
+
+    /// Verify an entry point with its actual initial operand stack.
+    pub fn prepare_with_entry(
+        fncnf: u8,
+        pkg: CodePkg,
+        agvty: Option<FuncArgvTypes>,
+        cap: &SpaceCap,
+        entry: VerifyEntryStack,
+        check_action: &mut dyn FnMut(Bytecode, u8) -> VmrtRes<()>,
+    ) -> VmrtRes<Self> {
         let ctype = pkg.code_type()?;
-        let compiled = match convert_and_verify(cap, ctype, &pkg.data, check_action)? {
+        let compiled = match convert_and_verify(cap, ctype, &pkg.data, entry, check_action)? {
             Cow::Borrowed(_) => None,
             Cow::Owned(bytes) => Some(bytes),
         };
         let obj = Self::plain(ctype, pkg.data, fncnf, agvty);
         if let Some(compiled) = compiled {
-            let _ = obj.compiled.set(Arc::new(compiled));
+            let _ = obj.compiled.set(Compiled {
+                entry,
+                bytes: Arc::new(compiled),
+            });
         }
         Ok(obj)
     }
@@ -114,18 +151,25 @@ impl<K> FnObj<K> {
 
     /// Return VM code, filling the IR cache once. RV64 runs in its own engine.
     pub fn exec_bytecodes(&self) -> VmrtRes<Arc<Vec<u8>>> {
+        self.exec_bytecodes_with_entry(VerifyEntryStack::OptionalArgv)
+    }
+
+    pub fn exec_bytecodes_with_entry(&self, entry: VerifyEntryStack) -> VmrtRes<Arc<Vec<u8>>> {
         match self.ctype {
             CodeType::RV64IM => Err(ItrErr::code(ItrErrCode::CodeTypeError)),
             CodeType::Bytecode => Ok(self.codes.clone()),
             CodeType::IRNode => {
-                if let Some(cached) = self.compiled.get() {
-                    return Ok(cached.clone());
+                if let Some(cached) = self.compiled.get().filter(|c| c.covers(entry)) {
+                    return Ok(cached.bytes.clone());
                 }
-                let compiled = Arc::new(crate::convert_ir_to_runtime_bytecode(
+                let bytes = Arc::new(crate::convert_ir_to_runtime_bytecode_with_entry(
                     self.codes.as_slice(),
+                    entry,
                 )?);
-                let _ = self.compiled.set(compiled.clone());
-                Ok(compiled)
+                // Another entry may already be cached. Both have now
+                // passed verification and produce identical bytes.
+                let cached = self.compiled.get_or_init(|| Compiled { entry, bytes });
+                Ok(cached.bytes.clone())
             }
         }
     }

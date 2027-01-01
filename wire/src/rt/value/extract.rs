@@ -141,6 +141,7 @@ impl Value {
             }
             ValueTy::Bytes => Ok(Bytes(stuff)),
             ValueTy::Address => {
+                ensure_len!(Address::SIZE);
                 let (a, _used) = Address::decode(&stuff, policy.context())
                     .map_err(|_| ItrErr::code(ItrErrCode::CastParamFail))?;
                 Ok(Address(a))

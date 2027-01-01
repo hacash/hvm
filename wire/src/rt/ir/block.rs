@@ -16,8 +16,8 @@ impl IRNodeBytecodes {
     pub fn subs(&self) -> usize {
         0
     }
-    pub fn hasretval(&self) -> bool {
-        false
+    pub fn return_value(&self) -> bool {
+        IRBYTECODE.return_value()
     }
     pub fn bytecode(&self) -> u8 {
         IRBYTECODE as u8
@@ -67,16 +67,8 @@ impl<X: IRExtension> IRNodeArray<X> {
     pub fn subs(&self) -> usize {
         self.subs.len()
     }
-    pub fn hasretval(&self) -> bool {
-        // I-4 return-value contract: IRBLOCK never yields a value (pops children), IRBLOCKR
-        // yields the last child's value, IRLIST yields its last child's value if it has one.
-        match self.inst {
-            Bytecode::IRBLOCK => false,
-            _ => match self.subs.last() {
-                None => false,
-                Some(s) => s.hasretval(),
-            },
-        }
+    pub fn return_value(&self) -> bool {
+        self.inst.return_value()
     }
     pub fn bytecode(&self) -> u8 {
         self.inst as u8
@@ -102,6 +94,9 @@ impl<X> IRNodeArray<X> {
             subs: vec![],
             inst: Bytecode::IRLIST,
         }
+    }
+    pub fn new_list_expr() -> Self {
+        Self::with_opcode(Bytecode::IRLISTR)
     }
     pub fn new_block() -> Self {
         Self {
@@ -135,9 +130,6 @@ impl<X> IRNodeArray<X> {
     }
     pub fn into_vec(self) -> Vec<Box<IR<X>>> {
         self.subs
-    }
-    pub fn boxed(self) -> Box<IR<X>> {
-        IR::Array(self).boxed()
     }
     pub fn into_one(mut self) -> Box<IR<X>> {
         self.subs.pop().unwrap()

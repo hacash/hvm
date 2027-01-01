@@ -1,6 +1,6 @@
 //! Classify return values and reconcile execution failures with settlement failures.
 
-use super::VmEntry;
+use super::{AbstCall, VmEntry};
 
 use sys::Error;
 use vmwire::rt::{itr_err_fmt, ItrErr, ItrErrCode, Value, VmrtRes};
@@ -17,26 +17,38 @@ pub(crate) fn entry_error(err: ItrErr) -> Error {
     error
 }
 
-pub(crate) fn merge_entry_errors(body: Error, settle: Error) -> Error {
-    // A fatal error takes precedence over a revert.
-    let (mut primary, secondary) =
-        if (!body.is_fatal() && settle.is_fatal()) || (body.is_revert() && !settle.is_revert()) {
-            (settle, body)
-        } else {
-            (body, settle)
-        };
-    let secondary = if secondary.is_revert() {
-        format!("[revert] {}", secondary.msg)
-    } else if secondary.is_fatal() {
-        format!("[abort] {}", secondary.msg)
+/// Convert the shared merge result back to the original interpreter code.
+pub(crate) fn merge_entry_errors(body: ItrErr, settle: ItrErr) -> ItrErr {
+    let body_code = body.0;
+    let settle_code = settle.0;
+    let error = entry_error(body).merge_upgrade(entry_error(settle));
+    let code = if error.code == body_code.sys_code() {
+        body_code
     } else {
-        secondary.msg
+        debug_assert_eq!(error.code, settle_code.sys_code());
+        settle_code
     };
-    if !secondary.is_empty() && !primary.msg.contains(&secondary) {
-        primary.msg.push_str(" | secondary: ");
-        primary.msg.push_str(&secondary);
-    }
-    primary
+    ItrErr(code, error.msg)
+}
+
+/// Only synchronous asset hooks may reject an individual transfer.
+pub(super) fn can_revert(selector: AbstCall) -> bool {
+    use AbstCall::*;
+    matches!(
+        selector,
+        PermitHAC
+            | PermitSAT
+            | PermitHACD
+            | PermitAsset
+            | PayableHAC
+            | PayableSAT
+            | PayableHACD
+            | PayableAsset
+    )
+}
+
+pub(super) fn status_reverts(rv: &Value, allow_revert: bool) -> bool {
+    allow_revert && matches!(rv, Value::Bool(true))
 }
 
 impl VmEntry<'_> {
@@ -75,12 +87,20 @@ impl VmEntry<'_> {
         Ok(detail)
     }
 
-    /// A reserved call made inside the interpreter carries a rejection as 605.
+    /// Check a main entry result for callers working in interpreter error codes.
     pub fn check_vm_return_value(rv: &Value, err_msg: &str) -> VmrtRes<()> {
+        Self::check_entry_status(rv, err_msg, true)
+    }
+
+    pub(super) fn check_entry_status(rv: &Value, err_msg: &str, allow_revert: bool) -> VmrtRes<()> {
         match Self::zero_return_reject_detail(rv)? {
             None => Ok(()),
             Some(detail) => itr_err_fmt!(
-                ItrErrCode::ActCallRevert,
+                if status_reverts(rv, allow_revert) {
+                    ItrErrCode::ActCallRevert
+                } else {
+                    ItrErrCode::CallExitInvalid
+                },
                 "{} return error {}",
                 err_msg,
                 detail
